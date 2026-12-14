@@ -1,5 +1,6 @@
 import { addMedia, getKit, RevisionConflictError, saveFile, saveKit, validId } from "@/lib/brand/store";
 import { imageInfo, isSvg } from "@/lib/ingest/image-size";
+import { KIT_MANAGED_MESSAGE, lockedBrand } from "@/lib/brand/lock";
 
 export const runtime = "nodejs";
 
@@ -19,6 +20,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ brand: 
   if (!files.length) return Response.json({ error: "Choose a file." }, { status: 400 });
 
   if (kind === "logo" || kind === "logo-dark") {
+    if (lockedBrand() === brand) return Response.json({ error: KIT_MANAGED_MESSAGE }, { status: 403 });
     const f = files[0];
     const buf = Buffer.from(await f.arrayBuffer());
     if (buf.length > MAX) return Response.json({ error: "That file is too big (15 MB max)." }, { status: 400 });

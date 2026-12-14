@@ -333,6 +333,15 @@ export async function addMedia(id: string, items: MediaItem[]) {
   });
 }
 
+/** Replaces the media library index (used when a brand source re-syncs its photos). */
+export async function setMedia(id: string, items: MediaItem[]) {
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    await writeJsonUnlocked(id, "media/index.json", items);
+    return items;
+  });
+}
+
 /** The inspiration board (files/inspiration/index.json): designs the brand likes, newest first. */
 export async function listInspiration(id: string): Promise<InspirationItem[]> {
   const raw = await readBrandFile(id, "inspiration/index.json");

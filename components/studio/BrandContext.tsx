@@ -15,6 +15,8 @@ export interface BrandSummary {
   /** Proposed claims that must be reviewed before export. */
   claimsToReview: number;
   theme: StudioTheme;
+  /** Single-brand mode (BRAND_LOCK): no way back to a brand list. */
+  locked?: boolean;
 }
 
 interface Ctx {

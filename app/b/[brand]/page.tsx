@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getKit, listMedia } from "@/lib/brand/store";
+import { loadKit } from "@/lib/brand/source";
+import { listMedia } from "@/lib/brand/store";
 import { themeFromKit } from "@/lib/brand/theme";
 
 export const metadata = { title: "Overview" };
@@ -15,7 +16,7 @@ const TOOLS = [
 
 export default async function Overview({ params }: { params: Promise<{ brand: string }> }) {
   const { brand } = await params;
-  const kit = await getKit(brand);
+  const kit = await loadKit(brand);
   if (!kit) notFound();
   const media = await listMedia(brand);
   const t = themeFromKit(kit);

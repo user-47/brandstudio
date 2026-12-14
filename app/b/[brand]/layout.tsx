@@ -2,6 +2,8 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { BrandProvider, type BrandSummary } from "@/components/studio/BrandContext";
 import { StudioShell } from "@/components/studio/StudioShell";
+import { lockedBrand } from "@/lib/brand/lock";
+import { loadKit } from "@/lib/brand/source";
 import { getKit, listMedia, validId } from "@/lib/brand/store";
 import { syncClaimsWithKit } from "@/lib/brand/claims";
 import { themeFromKit } from "@/lib/brand/theme";
@@ -19,7 +21,7 @@ export async function generateMetadata({ params }: { params: Promise<{ brand: st
 /** Everything under /b/<brand>: loads the kit, its fonts and media, and makes it the studio's subject. */
 export default async function BrandLayout({ children, params }: { children: React.ReactNode; params: Promise<{ brand: string }> }) {
   const { brand: id } = await params;
-  const kit = validId(id) ? await getKit(id) : null;
+  const kit = validId(id) ? await loadKit(id) : null;
   if (!kit) notFound();
   const [media, jar] = await Promise.all([listMedia(id), cookies()]);
   const theme = themeFromKit(kit);
@@ -33,6 +35,7 @@ export default async function BrandLayout({ children, params }: { children: Reac
     status: kit.status,
     claimsToReview: new Set(reviewClaims.filter((c) => c.status === "proposed").map((c) => `${c.kind}|${c.text.trim()}`)).size,
     theme,
+    locked: lockedBrand() === kit.id,
   };
   const families = [...new Set([theme.fonts.display, theme.fonts.body])];
   const fontVars = {

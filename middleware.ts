@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, readSession } from "@/lib/auth/session";
+import { lockDecision } from "@/lib/brand/lock";
 
 /** Reachable without a session. */
 const OPEN = new Set(["/login", "/api/login", "/api/logout"]);
@@ -9,7 +10,17 @@ export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   let res: NextResponse;
   if (OPEN.has(pathname) || (await readSession(req.cookies.get(SESSION_COOKIE)?.value))) {
-    res = NextResponse.next();
+    const lock = OPEN.has(pathname) ? null : lockDecision(pathname, req.method);
+    if (lock && "redirect" in lock) {
+      const url = req.nextUrl.clone();
+      url.pathname = lock.redirect;
+      url.search = "";
+      res = NextResponse.redirect(url);
+    } else if (lock) {
+      res = NextResponse.json({ error: lock.error }, { status: lock.status });
+    } else {
+      res = NextResponse.next();
+    }
   } else if (pathname.startsWith("/api/")) {
     res = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   } else {

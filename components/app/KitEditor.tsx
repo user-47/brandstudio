@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SyncButton } from "@/components/app/SyncButton";
 import { useBrand } from "@/components/studio/BrandContext";
 import type { BrandColor, BrandKit, Pillar } from "@/lib/brand/kit";
 import { offeringText, slugify } from "@/lib/brand/kit";
@@ -20,7 +21,20 @@ import { renderSlide, slidePhotos } from "@/lib/studio/templates/carousel";
  * Review and edit a brand's kit. Nothing here is final until saved; the live preview draws real
  * studio slides with the unsaved colours, fonts and logo so you can judge them before saving.
  */
-export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initial: BrandKit; logoCandidates: SavedAsset[]; warnings: string[]; isNew: boolean }) {
+export function KitEditor({
+  initial,
+  logoCandidates,
+  warnings,
+  isNew,
+  managed = null,
+}: {
+  initial: BrandKit;
+  logoCandidates: SavedAsset[];
+  warnings: string[];
+  isNew: boolean;
+  /** Set when the kit comes from the brand's own source (single-brand mode): shown read-only. */
+  managed?: { source: string } | null;
+}) {
   const router = useRouter();
   const { brand, media } = useBrand();
   const [kit, setKit] = useState(initial);
@@ -126,8 +140,14 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
           <p className="eyebrow text-bronze">Brand kit · {kit.status === "approved" ? "approved" : "draft"} · rev {kit.revision}</p>
           <h1 className="display mt-2 text-3xl md:text-4xl">{kit.name}</h1>
           <p className="mt-2 max-w-2xl text-ink/70">
-            Built from {kit.sources.pages.length} page{kit.sources.pages.length === 1 ? "" : "s"}
-            {kit.sources.repoFiles.length ? ` and ${kit.sources.repoFiles.length} repo files` : ""}. Everything the idea engine writes and every design follows this. Edit freely.
+            {managed ? (
+              <>Everything the idea engine writes and every design follows this.</>
+            ) : (
+              <>
+                Built from {kit.sources.pages.length} page{kit.sources.pages.length === 1 ? "" : "s"}
+                {kit.sources.repoFiles.length ? ` and ${kit.sources.repoFiles.length} repo files` : ""}. Everything the idea engine writes and every design follows this. Edit freely.
+              </>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-4">
@@ -140,6 +160,16 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
         </div>
       </div>
 
+      {managed && (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-sheet bg-white/70 px-6 py-4 ring-1 ring-rule">
+          <p className="max-w-2xl text-[0.9rem]">
+            <strong>This kit comes from {managed.source}.</strong> Change it there, then sync to bring the changes in here.
+          </p>
+          <SyncButton brandId={kit.id} />
+        </div>
+      )}
+
+      <fieldset disabled={Boolean(managed)} className="contents">
       {isNew && kit.status === "draft" && (
         <p className="mt-6 rounded-sheet bg-ok/10 px-6 py-4 text-[0.9rem] text-ink ring-1 ring-ok/30">
           The kit is ready. Read it through, fix anything that&rsquo;s off (especially the points below), then <strong>Approve</strong>.
@@ -385,6 +415,10 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
         <Lines label="Stay away from" value={kit.rules.avoid} onChange={(avoid) => setIn("rules", { avoid })} />
       </Panel>
 
+      </fieldset>
+
+      {!managed && (
+      <>
       <div className="mt-10 flex justify-end">
         <button type="button" onClick={remove} className="text-[0.82rem] text-alert underline underline-offset-4">
           Delete this brand
@@ -417,6 +451,8 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

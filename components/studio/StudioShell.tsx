@@ -75,10 +75,12 @@ export function StudioShell({
           </div>
           {collapsed ? (
             <div className="mt-auto hidden flex-col items-center gap-1 lg:flex">
-              <Link href="/" className={railItem}>
-                <Icon name="overview" />
-                <RailLabel collapsed>All brands</RailLabel>
-              </Link>
+              {!brand.locked && (
+                <Link href="/" className={railItem}>
+                  <Icon name="overview" />
+                  <RailLabel collapsed>All brands</RailLabel>
+                </Link>
+              )}
               <form method="post" action="/api/logout">
                 <button className={railItem}>
                   <Icon name="signout" />
@@ -88,9 +90,11 @@ export function StudioShell({
             </div>
           ) : (
             <div className="mt-auto hidden space-y-3 px-3 lg:block">
-              <Link href="/" className="block text-[0.8rem] text-white/70 hover:text-white">
-                ← All brands
-              </Link>
+              {!brand.locked && (
+                <Link href="/" className="block text-[0.8rem] text-white/70 hover:text-white">
+                  ← All brands
+                </Link>
+              )}
               {brand.site && (
                 <a href={`https://${brand.site}`} target="_blank" rel="noopener noreferrer" className="block text-[0.8rem] text-white/70 hover:text-white">
                   {brand.site} ↗

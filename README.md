@@ -45,6 +45,26 @@ npm run lint
 - **Version history.** Every kit save takes a per-brand OS file lock (`flock`, released by the kernel if a process dies), allocates the next revision, writes the snapshot and atomically replaces `data/brands/<id>/kit.json`. Locks live in `data/brands/.locks` so a delete cannot unlink a waiter's lock. Deletes, kit saves, source writes and file/media writes share that lock; file writes refuse to recreate a deleted brand folder. Onboarding claims an id with an atomic `mkdir`, and media/inspiration/layout mutations are serialized read-modify-write operations, so concurrent uploads do not lose entries. The kit editor's **Version history** loads an older revision into the editor; saving makes it current. `GET /api/brands/<id>/versions` lists revisions, and `?revision=N` returns one. Snapshots are only served when their `kit.id` matches the requested brand. Saves must include the revision they started from; a stale editor receives HTTP 409 instead of overwriting a newer save.
 - **Preflight.** `POST /api/brands/<id>/validate` checks a content pack against the studio's hard limits and rejects layouts that do not belong to the slide kind. Idea generation returns the same deterministic checks, and error-level packs cannot open in the Carousel studio. Saved packs are schema-validated and revalidated per entry on load, so one malformed record cannot hide the rest of the history. Canvas exports require an approved kit, reviewed claims and a clean render for every requested format, including every slide in a carousel ZIP.
 
+## Single-brand mode and brand sources
+
+For a link you share with one brand's own team (their marketing people, say), run a separate deployment with:
+
+- `BRAND_LOCK=<brand id>`: the studio shows only that brand. `/`, `/new` and other brands redirect to it; the API refuses other brands, brand creation, and kit edits, deletes and logo uploads. Content, photo uploads, inspiration and layouts work as usual. The kit page is read-only. Give this deployment its own `STUDIO_PASSWORD`.
+- `BRAND_SOURCE`: where the brand keeps its kit, so there is one source of truth. It points at a `studio-kit.json` manifest, either a local path or `github:owner/repo@branch/path/to/studio-kit.json` (a private repo needs `GITHUB_TOKEN` with Contents: read-only). The manifest names a tokens file for colours and fonts, the logo files, the approved photos, Markdown files passed to the engine as the brand team's notes, and the kit's words. Every path is relative to the manifest. See [lib/brand/source.ts](lib/brand/source.ts) for the format.
+
+**Sync from source** on the kit page (`POST /api/brands/<id>/sync`) rebuilds the kit from the source as an approved kit with approved claims, replaces the logo, and sets the media library to the source photos plus anything uploaded here. A new locked studio syncs itself on the first visit.
+
+## Deploy (Render, with a disk)
+
+The idea engine holds one model call open for minutes and storage is the local disk with `flock`, so it needs a long-running Linux server, not serverless functions (Netlify cuts functions off after about a minute and proxied requests after 26 seconds).
+
+1. New **Web Service** from this repo. Runtime Node, build `npm ci && npm run build`, start `npm start`, a paid instance (disks need one).
+2. Add a **Disk** mounted at `/var/data` (1 GB is plenty to start) and set `BRAND_DATA_DIR=/var/data`.
+3. Set `STUDIO_PASSWORD`, `STUDIO_SESSION_SECRET`, `ANTHROPIC_API_KEY` (or `OPENROUTER_API_KEY`), and for single-brand mode `BRAND_LOCK`, `BRAND_SOURCE` and `GITHUB_TOKEN`.
+4. Optional: a custom domain in the service's settings.
+
+A service with a disk runs one instance and has a short pause on each deploy.
+
 ## Security notes
 
 - Every page and API route requires a session ([middleware.ts](middleware.ts)).
@@ -57,5 +77,5 @@ npm run lint
 - **JavaScript-only sites** come back thin, and the kit says so. Headless rendering and screenshot analysis are planned for Phase 2.
 - **Paid fonts** (Adobe, custom) are swapped for the closest Google font, with a note.
 - **Heading weight:** templates draw headings bold. A display font that only has a regular weight is synthesised bold.
-- **Storage is local disk**, so it can't run on Netlify as-is. Supabase storage comes in Phase 2.
+- **Storage is local disk** with `flock` locks, so it needs a Linux server with a disk (see Deploy). `flock` isn't on Windows, so saving fails there outside WSL. Supabase storage comes in Phase 2.
 - **Ideas and drafts** live in the browser's localStorage, per brand.
