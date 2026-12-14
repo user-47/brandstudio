@@ -6,7 +6,7 @@ import { Section, TextArea } from "@/components/studio/controls";
 import { packToMarkdown } from "@/lib/engine/markdown";
 import { FORMAT_OPTIONS, packName, type ContentPack, type FormatId } from "@/lib/engine/schema";
 import { packToCarousel } from "@/lib/engine/to-carousel";
-import { hasBlockingIssue, type QaIssue } from "@/lib/engine/validate";
+import { hasBlockingIssue, validatePack, type QaIssue } from "@/lib/engine/validate";
 import { loadAssets } from "@/lib/studio/draw";
 import { FORMATS } from "@/lib/studio/formats";
 import { renderSlide, slidePhotos } from "@/lib/studio/templates/carousel";
@@ -17,7 +17,7 @@ interface Saved {
   idea: string;
   notes: string;
   pack: ContentPack;
-  /** Deterministic preflight captured when the pack was generated. */
+  /** Deterministic preflight captured when the pack was generated; revalidated on load/open. */
   qa?: QaIssue[];
   createdAt: string;
   sample?: boolean;
@@ -31,7 +31,11 @@ const MAX_SAVED = 30;
 function loadSaved(): Saved[] {
   try {
     const raw = localStorage.getItem(STORE());
-    if (raw) return JSON.parse(raw) as Saved[];
+    if (raw) {
+      const parsed = JSON.parse(raw) as Saved[];
+      // Older saves predate the QA field; revalidate instead of treating missing QA as clean.
+      return parsed.map((entry) => ({ ...entry, qa: validatePack(entry.pack) }));
+    }
   } catch {}
   return [];
 }
@@ -135,7 +139,8 @@ export function IdeaEngine() {
   }
 
   function openInStudio(entry: Saved) {
-    if (hasBlockingIssue(entry.qa ?? [])) {
+    const qa = validatePack(entry.pack);
+    if (hasBlockingIssue(qa)) {
       setError("This pack has preflight errors. Regenerate it before opening the Carousel studio.");
       return;
     }
@@ -237,7 +242,8 @@ export function IdeaEngine() {
 function PackView({ entry, onOpen }: { entry: Saved; onOpen: () => void }) {
   const p = entry.pack;
   const [copied, setCopied] = useState("");
-  const blocked = hasBlockingIssue(entry.qa ?? []);
+  const qa = validatePack(p);
+  const blocked = hasBlockingIssue(qa);
   const copy = async (label: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -285,10 +291,10 @@ ${p.linkedin.hashtags.map((h) => `#${h.replace(/^#/, "")}`).join(" ")}` : ""}` :
 
       {p.carousel && <SlidePreviews pack={p} />}
 
-      {entry.qa && entry.qa.length > 0 && (
+      {qa.length > 0 && (
         <Card title="Preflight checks">
           <ul className="space-y-2 text-[0.85rem]">
-            {entry.qa.map((issue, i) => (
+            {qa.map((issue, i) => (
               <li key={`${issue.path}-${i}`} className="flex gap-2.5">
                 <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] font-medium uppercase tracking-wide ${issue.level === "error" ? "bg-alert/10 text-alert" : "bg-champagne/25 text-bronze"}`}>
                   {issue.level}

@@ -1,5 +1,6 @@
 import "server-only";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { BrandKitSchema, type BrandKit } from "./kit";
 import { syncClaimsWithKit } from "./claims";
@@ -68,41 +69,50 @@ function versionFile(id: string, revision: number) {
   return path.join(versionDir(id), `${revision}.json`);
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * OS-level exclusive lock. The kernel releases it if the holder dies, so stale-lock recovery
+ * cannot race a replacement lock the way mkdir/rename takeover can.
+ */
+function acquireSaveLock(lockFile: string): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("flock", ["-x", "-w", "15", lockFile, "-c", "printf 'locked\\n'; read _"], {
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let ready = false;
+    let settled = false;
+    child.stdin.on("error", () => {});
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      reject(error);
+    };
+    child.once("error", fail);
+    child.once("exit", (code) => {
+      if (!ready) fail(new Error(`Could not acquire save lock (flock exited ${code}).`));
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (ready || !chunk.toString().includes("locked")) return;
+      ready = true;
+      settled = true;
+      resolve(() => {
+        if (child.exitCode === null && child.stdin.writable) {
+          child.stdin.write("release\n");
+          child.stdin.end();
+        }
+      });
+    });
+  });
+}
 
 /** Serializes kit saves across requests/processes so revision allocation cannot race. */
 async function withSaveLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
   await mkdir(dir(id), { recursive: true });
-  const lockDir = path.join(dir(id), ".save-lock");
-  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const started = Date.now();
-  for (;;) {
-    try {
-      // mkdir is atomic; the owner file lets a finishing process avoid removing someone else's lock.
-      await mkdir(lockDir);
-      await writeFile(path.join(lockDir, "owner"), token);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const info = await stat(lockDir).catch(() => null);
-      if (info && Date.now() - info.mtimeMs > 30_000) {
-        // Rename is atomic too: only one waiter can quarantine a stale lock, and a finishing
-        // holder cannot unlink a replacement because its owner token will not match.
-        const stale = `${lockDir}.stale-${token}`;
-        await rename(lockDir, stale)
-          .then(() => rm(stale, { recursive: true, force: true }))
-          .catch(() => {});
-        continue;
-      }
-      if (Date.now() - started > 15_000) throw new Error("Timed out waiting for another save to finish.");
-      await sleep(25);
-    }
-  }
+  const release = await acquireSaveLock(path.join(dir(id), ".save-lock-flock"));
   try {
     return await fn();
   } finally {
-    const owner = await readFile(path.join(lockDir, "owner"), "utf8").catch(() => null);
-    if (owner === token) await rm(lockDir, { recursive: true, force: true }).catch(() => {});
+    release();
   }
 }
 
@@ -152,13 +162,14 @@ export async function listKitVersions(id: string): Promise<BrandKit[]> {
 
 export async function getKitVersion(id: string, revision: number): Promise<BrandKit | null> {
   if (!Number.isInteger(revision) || revision < 1) return null;
+  const current = await getKit(id);
+  if (!current || revision > current.revision) return null;
+  if (revision === current.revision) return current;
   const raw = await readFile(versionFile(id, revision), "utf8").catch(() => null);
-  if (!raw) {
-    const current = await getKit(id);
-    return current?.revision === revision ? current : null;
-  }
+  if (!raw) return null;
   try {
-    return BrandKitSchema.parse(JSON.parse(raw));
+    const kit = BrandKitSchema.parse(JSON.parse(raw));
+    return kit.revision === revision ? kit : null;
   } catch {
     return null;
   }

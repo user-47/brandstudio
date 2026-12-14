@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BrandKitSchema, type BrandKit } from "./kit";
@@ -130,15 +130,24 @@ describe("kit versioning", () => {
     expect(saved.claims.every((c) => c.status === "proposed")).toBe(true);
   });
 
-  it("recovers a stale save lock without removing a replacement", async () => {
-    const lock = path.join(root, "brands", "stale", ".save-lock");
-    await mkdir(lock, { recursive: true });
-    await writeFile(path.join(lock, "owner"), "crashed-process");
-    const old = new Date(Date.now() - 60_000);
-    await utimes(lock, old, old);
+  it("ignores a stale lock file left by a crashed process", async () => {
+    await mkdir(path.join(root, "brands", "stale"), { recursive: true });
+    await writeFile(path.join(root, "brands", "stale", ".save-lock-flock"), "stale");
     const saved = await store.saveKit(makeKit("stale", "Stale"));
     expect(saved.revision).toBe(1);
-    await expect(stat(lock)).rejects.toThrow();
+  });
+
+  it("does not expose snapshots newer than the current kit", async () => {
+    const first = await store.saveKit(makeKit("future", "One"));
+    await mkdir(path.join(root, "brands", "future", "versions"), { recursive: true });
+    await writeFile(
+      path.join(root, "brands", "future", "versions", "2.json"),
+      JSON.stringify({ ...first, revision: 2, name: "Uncommitted" }),
+    );
+    expect((await store.getKit("future"))?.revision).toBe(1);
+    expect((await store.listKitVersions("future")).map((k) => k.revision)).toEqual([1]);
+    expect(await store.getKitVersion("future", 2)).toBeNull();
+    expect((await store.getKitVersion("future", 1))?.name).toBe("One");
   });
 
   it("increments revisions and keeps prior snapshots", async () => {
@@ -175,6 +184,8 @@ describe("kit versioning", () => {
 
   it("serializes concurrent saves without losing revisions", async () => {
     const base = makeKit("race", "Race 0");
+    await mkdir(path.join(root, "brands", "race"), { recursive: true });
+    await writeFile(path.join(root, "brands", "race", ".save-lock-flock"), "stale");
     await Promise.all(Array.from({ length: 6 }, (_, i) => store.saveKit({ ...base, name: `Race ${i + 1}` })));
     expect((await store.getKit("race"))?.revision).toBe(6);
     const versions = await store.listKitVersions("race");
