@@ -45,8 +45,9 @@ function countDigits(text: string, start: number, step: -1 | 1): number {
 
 /**
  * A numeric match is only a group inside a longer formatted number when a separator sits between
- * digits. Whitespace/apostrophe grouping needs a 1–3 digit left group and a 3-digit right group,
- * so a year followed by a count ("2018 200 bikes") is still a valid match.
+ * digits. A 1–3 digit group next to another 1–3 digit group is treated as grouping (Western or
+ * Indian), so "12 34 567" is one number. A 4+ digit neighbour is treated as a separate number,
+ * which keeps "200 bikes" valid in "2018 200 bikes". Alphanumeric tokens are never split.
  */
 function insideLongerNumber(text: string, start: number, matched: string, startsNumber: boolean, endsNumber: boolean): boolean {
   const end = start + matched.length;
@@ -56,17 +57,11 @@ function insideLongerNumber(text: string, start: number, matched: string, starts
     if (punctuation.test(before) && !isGroupingSeparator(before)) return true;
     if (isGroupingSeparator(before)) {
       const left = countDigits(text, start - 2, -1);
-      const right = countDigits(text, start, 1);
-      const beforeLeft = text[start - 2 - (left - 1) - 1];
-      const afterRight = text[start + right];
-      if (
-        left >= 1 &&
-        left <= 3 &&
-        right === 3 &&
-        !(beforeLeft && wordChar.test(beforeLeft)) &&
-        !(afterRight && wordChar.test(afterRight))
-      ) {
-        return true;
+      if (left <= 3) {
+        const beforeLeft = text[start - left - 2];
+        const right = countDigits(text, start, 1);
+        const afterRight = text[start + right];
+        if (!(beforeLeft && wordChar.test(beforeLeft)) && !(afterRight && wordChar.test(afterRight))) return true;
       }
     }
   }
@@ -77,16 +72,10 @@ function insideLongerNumber(text: string, start: number, matched: string, starts
     if (isGroupingSeparator(after)) {
       const left = countDigits(text, end - 1, -1);
       const right = countDigits(text, end + 1, 1);
-      const beforeLeft = text[end - left - 1];
-      const afterRight = text[end + 1 + right];
-      if (
-        left >= 1 &&
-        left <= 3 &&
-        right === 3 &&
-        !(beforeLeft && wordChar.test(beforeLeft)) &&
-        !(afterRight && wordChar.test(afterRight))
-      ) {
-        return true;
+      if (left <= 3 && right <= 3) {
+        const beforeLeft = text[end - left - 1];
+        const afterRight = text[end + 1 + right];
+        if (!(beforeLeft && wordChar.test(beforeLeft)) && !(afterRight && wordChar.test(afterRight))) return true;
       }
     }
   }
@@ -132,12 +121,12 @@ export function findSupport(text: string, bundle: SourceBundle): SourceRef[] {
 function corpus(bundle: SourceBundle): Corpus[] {
   const out: Corpus[] = [];
   for (const p of bundle.website?.pages ?? []) {
-    out.push({
-      kind: "website",
-      label: p.title || p.url,
-      url: p.url,
-      text: [p.title, p.description, ...p.headings, p.text].filter(Boolean).join("\n"),
-    });
+    // Keep source fields separate: a quote must be contiguous in one field, not stitched together
+    // from a title, description, heading and body that happen to sit next to each other.
+    const meta = { kind: "website" as const, label: p.title || p.url, url: p.url };
+    for (const text of [p.title, p.description, ...p.headings, p.text]) {
+      if (text?.trim()) out.push({ ...meta, text });
+    }
   }
   for (const f of bundle.repo?.files ?? []) {
     out.push({ kind: "repo", label: f.path, path: f.path, url: bundle.repo?.url, text: f.content });

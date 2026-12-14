@@ -88,6 +88,30 @@ describe("evidence", () => {
     expect(findSupport("a claim with no source", bundle)).toEqual([]);
   });
 
+  it("does not stitch matches across source field boundaries", () => {
+    const b: SourceBundle = {
+      ...bundle,
+      website: {
+        ...bundle.website!,
+        pages: [{
+          url: "https://acme.test/split",
+          title: "Acme",
+          description: "Repairs bikes",
+          headings: ["Same day"],
+          text: "Calgary",
+        }],
+      },
+    };
+    expect(findSupport("Acme repairs bikes", b)).toEqual([]);
+    expect(findSupport("Repairs bikes Same day", b)).toEqual([]);
+    expect(findSupport("Same day Calgary", b)).toEqual([]);
+    expect(findSupport("Acme", b)).toHaveLength(1);
+    expect(findSupport("Repairs bikes", b)).toHaveLength(1);
+    expect(findSupport("Same day", b)).toHaveLength(1);
+    expect(findSupport("Calgary", b)).toHaveLength(1);
+    expect(verifySampleLines(["Acme repairs bikes"], b).lines).toEqual([]);
+  });
+
   it("does not match a short claim inside another word", () => {
     const b: SourceBundle = {
       ...bundle,
@@ -176,6 +200,19 @@ describe("evidence", () => {
     expect(findSupport("200 bikes", withText("2018 200 bikes"))).toHaveLength(1);
     expect(findSupport("200", withText("123 200 bikes"))).toEqual([]);
     expect(findSupport("200", withText("1234 200 bikes"))).toHaveLength(1);
+  });
+
+  it("rejects proper substrings of Indian-grouped numbers", () => {
+    const indian = withText("12 34 567");
+    expect(findSupport("12", indian)).toEqual([]);
+    expect(findSupport("34", indian)).toEqual([]);
+    expect(findSupport("34 567", indian)).toEqual([]);
+    expect(findSupport("12 34 567", indian)).toHaveLength(1);
+    const mixed = withText("1 23 456");
+    expect(findSupport("23 456", mixed)).toEqual([]);
+    expect(findSupport("1 23 456", mixed)).toHaveLength(1);
+    const westernIndian = withText("123 45 678");
+    expect(findSupport("45 678", westernIndian)).toEqual([]);
   });
 
   it("does not treat digits inside alphanumeric tokens as thousands groups", () => {
