@@ -7,7 +7,9 @@ import { EndEditor, FontPicker, GiveawayEditor, PhotoSlideEditor, QuestionEditor
 import type { StyleId } from "@/lib/brand/styles";
 import { dealLayouts } from "@/lib/studio/layouts";
 import { useBrandLayouts } from "@/components/studio/useBrandLayouts";
+import { useBrand } from "@/components/studio/BrandContext";
 import { brandPath } from "@/lib/studio/scope";
+import { exportBlockers } from "@/lib/studio/preflight";
 import { ToolLayout, Workspace, download, renderToBlob, slug, useDraft } from "@/components/studio/Workspace";
 import { loadAssets, type Theme } from "@/lib/studio/draw";
 import { FORMATS } from "@/lib/studio/formats";
@@ -411,6 +413,9 @@ function ExportAll({ c }: { c: CarouselDraft }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const { brand } = useBrand();
+  const blockers = exportBlockers(brand.status, [], brand.claimsToReview);
+  const blocked = blockers.length > 0;
   const videos = c.slides.filter((s) => slideVideos(s, c).length > 0).length;
 
   /** Photo slides become PNGs and video slides MP4s, numbered in carousel order. */
@@ -426,6 +431,11 @@ function ExportAll({ c }: { c: CarouselDraft }) {
         const draw = (ctx: CanvasRenderingContext2D, _f: unknown, a: Parameters<typeof renderSlide>[3]) => renderSlide(ctx, c, j, a);
         const clips = slideVideos(c.slides[j], c);
         if (clips.length) {
+          let warnings: string[] = [];
+          await renderToBlob(f, draw, slidePhotos(c.slides[j], c), (w) => {
+            warnings = w;
+          });
+          if (warnings.length) throw new Error(`Slide ${j + 1}: ${warnings.join(" ")}`);
           done++;
           const label = videos > 1 ? `Making video ${done} of ${videos}` : "Making the video";
           setStatus(`${label}…`);
@@ -433,7 +443,11 @@ function ExportAll({ c }: { c: CarouselDraft }) {
           n.forEach((x) => notes.add(x));
           files.push(new File([blob], `${name}.mp4`, { type: "video/mp4" }));
         } else {
-          const blob = await renderToBlob(f, draw, slidePhotos(c.slides[j], c));
+          let warnings: string[] = [];
+          const blob = await renderToBlob(f, draw, slidePhotos(c.slides[j], c), (w) => {
+            warnings = w;
+          });
+          if (warnings.length) throw new Error(`Slide ${j + 1}: ${warnings.join(" ")}`);
           files.push(new File([blob], `${name}.png`, { type: "image/png" }));
         }
       }
@@ -459,9 +473,20 @@ function ExportAll({ c }: { c: CarouselDraft }) {
 
   return (
     <>
-      <button type="button" className="btn btn-gloss btn-sm" disabled={busy} onClick={zip}>
+      <button
+        type="button"
+        className="btn btn-gloss btn-sm"
+        disabled={busy || blocked}
+        title={blocked ? blockers.join(" ") : undefined}
+        onClick={zip}
+      >
         {busy ? "Preparing…" : `Download all ${c.slides.length} (.zip)`}
       </button>
+      {blocked && (
+        <span className="w-full text-[0.75rem] text-alert">
+          {blockers.join(" ")} <a className="underline" href={`/b/${brand.id}/kit`}>Review the kit</a>
+        </span>
+      )}
       {(status || (videos > 0 && !busy)) && (
         <span className="w-full text-[0.75rem] text-stone" aria-live="polite">
           {status || `${videos} video slide${videos > 1 ? "s" : ""} download${videos > 1 ? "" : "s"} as MP4. Making ${videos > 1 ? "them" : "it"} takes a little while.`}

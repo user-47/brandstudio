@@ -32,7 +32,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ brand: 
       const send = (o: object) => controller.enqueue(enc.encode(JSON.stringify(o) + "\n"));
       let last = 0;
       try {
-        const pack = await generatePack(kit, parsed.data, {
+        const { pack, qa } = await generatePack(kit, parsed.data, {
           signal: req.signal,
           onProgress: (chars) => {
             if (chars - last >= 200) {
@@ -41,7 +41,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ brand: 
             }
           },
         });
-        send({ type: "done", pack });
+        send({ type: "done", pack, qa });
       } catch (err) {
         if (!(err instanceof AiError)) console.error("[ideas]", err);
         send({ type: "error", message: err instanceof AiError ? err.message : "Something went wrong generating this idea. Try again." });

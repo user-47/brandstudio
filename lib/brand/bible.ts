@@ -1,4 +1,5 @@
-import type { BrandKit } from "./kit";
+import type { BrandClaim, BrandKit } from "./kit";
+import { preferredStatus } from "./claims";
 import { themeFromKit } from "./theme";
 
 /**
@@ -9,18 +10,36 @@ import { themeFromKit } from "./theme";
 export function renderBible(k: BrandKit): string {
   const t = themeFromKit(k);
   const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "- (none)");
+  const claimStatus = new Map<string, BrandClaim["status"]>();
+  for (const c of k.claims) {
+    const key = `${c.kind}|${c.text.trim()}`;
+    const previous = claimStatus.get(key);
+    claimStatus.set(key, previous ? preferredStatus(previous, c.status) : c.status);
+  }
+  const claimKinds = new Set(k.claims.map((c) => c.kind));
+  // Once a kind of claim is registered, only approved text of that kind reaches the prompt.
+  // Kits with no claims of that kind keep their original behaviour (legacy/hand-authored kits).
+  const keep = (text: string, kind: BrandClaim["kind"]) => {
+    if (!claimKinds.has(kind)) return true;
+    return claimStatus.get(`${kind}|${text.trim()}`) === "approved";
+  };
   const out: string[] = [];
   out.push(`# ${k.name}: brand bible`, "");
   if (k.handles.length) out.push(`Handles: ${k.handles.join(", ")}`, "");
 
-  out.push("## 1. Who they are", "", k.identity.oneLiner, "", k.identity.whatTheyDo, "");
+  out.push("## 1. Who they are", "");
+  if (keep(k.identity.oneLiner, "fact")) out.push(k.identity.oneLiner);
+  if (keep(k.identity.whatTheyDo, "fact")) out.push("", k.identity.whatTheyDo);
+  out.push("");
   if (k.identity.location) out.push(`**Based in / serving:** ${k.identity.location}`, "");
-  if (k.identity.offerings.length) {
+  const offerings = k.identity.offerings.filter((o) => keep(`${o.name}: ${o.description}`, "offering"));
+  if (offerings.length) {
     out.push("**Offerings**", "");
-    for (const o of k.identity.offerings) out.push(`- **${o.name}**: ${o.description}${o.url ? ` (${o.url})` : ""}`);
+    for (const o of offerings) out.push(`- **${o.name}**: ${o.description}${o.url ? ` (${o.url})` : ""}`);
     out.push("");
   }
-  if (k.identity.proofPoints.length) out.push("**Proof points (verified facts, quote as written)**", "", list(k.identity.proofPoints), "");
+  const proof = k.identity.proofPoints.filter((p) => keep(p, "proof"));
+  if (proof.length) out.push("**Proof points (verified facts, quote as written)**", "", list(proof), "");
 
   out.push("## 2. Who they talk to", "", k.identity.audience, "");
 
@@ -44,7 +63,8 @@ export function renderBible(k: BrandKit): string {
   out.push("");
 
   out.push("## 5. Truth and compliance", "", "**Never invent**", "", list(k.rules.truth), "");
-  if (k.rules.compliance.length) out.push("**Compliance**", "", list(k.rules.compliance), "");
+  const compliance = k.rules.compliance.filter((c) => keep(c, "compliance"));
+  if (compliance.length) out.push("**Compliance**", "", list(compliance), "");
   if (k.rules.avoid.length) out.push("**Stay away from**", "", list(k.rules.avoid), "");
   if (k.brief.trim()) out.push("**From the brand team (follow these)**", "", k.brief.trim(), "");
 

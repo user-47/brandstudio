@@ -39,6 +39,12 @@ npm run lint
 | [components/studio/](components/studio/) | Studio UI (editors, workspace, idea engine) |
 | [components/app/](components/app/) | Onboarding, kit editor, media library |
 
+## Trust and revisions
+
+- **Evidence.** Extraction checks sample lines against the source corpus and only keeps palette colours that came from the extracted candidates. `lib/brand/evidence.ts` builds a claim registry from offerings, proof points and compliance rules. Claims stay `proposed` until a person approves or rejects them; rejected claims are left out of the brand bible.
+- **Version history.** Every kit save writes `data/brands/<id>/versions/<revision>.json` before advancing the current revision. The kit editor's **Version history** loads an older revision into the editor; saving makes it current. `GET /api/brands/<id>/versions` lists revisions, and `?revision=N` returns one.
+- **Preflight.** `POST /api/brands/<id>/validate` checks a content pack against the studio's hard limits. Idea generation returns the same deterministic checks. Canvas exports require an approved kit and a render with no overflow or contrast warnings, including every slide in a carousel ZIP.
+
 ## Security notes
 
 - Every page and API route requires a session ([middleware.ts](middleware.ts)).

@@ -4,8 +4,10 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { createPortal } from "react-dom";
 import { checkContrast, loadAssets, mediaKey, type Assets, type ContrastIssue, type Photo } from "@/lib/studio/draw";
 import { useStudioMenu } from "@/components/studio/StudioShell";
+import { useBrand } from "@/components/studio/BrandContext";
 import { renderVideo } from "@/lib/studio/video";
 import { brandify, currentScope, studioKey } from "@/lib/studio/scope";
+import { exportBlockers } from "@/lib/studio/preflight";
 
 /** Turns measured contrast problems into one or two plain-language warnings. */
 export function contrastWarnings(issues: ContrastIssue[]): string[] {
@@ -92,12 +94,14 @@ export async function renderToBlob(
   f: Format,
   render: Render,
   photos: (string | null | undefined)[],
+  onWarnings?: (warnings: string[]) => void,
 ) {
   const a = await loadAssets(photos);
   const c = document.createElement("canvas");
   c.width = f.w;
   c.height = f.h;
-  render(c.getContext("2d")!, f, a);
+  const { result, issues } = checkContrast(() => render(c.getContext("2d")!, f, a));
+  onWarnings?.([...result, ...contrastWarnings(issues)]);
   return new Promise<Blob>((resolve, reject) =>
     c.toBlob(
       (b) => (b ? resolve(b) : reject(new Error("Export failed"))),
@@ -173,6 +177,9 @@ export function Workspace({
   const [note, setNote] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
+  const { brand } = useBrand();
+  const blockers = exportBlockers(brand.status, warnings, brand.claimsToReview);
+  const blocked = blockers.length > 0;
   const video = videos[0] ?? null;
   const isPlaying = playing && Boolean(video);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -277,6 +284,13 @@ export function Workspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipsKey, formatId]);
 
+  /** Renders a format and refuses to hand back a blob when its own preflight fails. */
+  async function renderChecked(fmt: Format): Promise<Blob> {
+    return renderToBlob(fmt, render, photos, (warnings) => {
+      if (warnings.length) throw new Error(`${fmt.label}: ${warnings.join(" ")}`);
+    });
+  }
+
   /** MP4s for each format asked for (one, or "All sizes"). */
   async function exportVideo(ids: FormatId[]) {
     if (!videos.length) return;
@@ -285,6 +299,8 @@ export function Workspace({
     setError("");
     setProgress(0);
     try {
+      // Check every requested format before downloading anything.
+      for (const id of ids) await renderChecked(FORMATS[id]);
       const notes = new Set<string>();
       for (const id of ids) {
         const fmt = FORMATS[id];
@@ -304,13 +320,14 @@ export function Workspace({
   async function exportFormats(ids: FormatId[]) {
     if (videos.length) return exportVideo(ids);
     setBusy(true);
+    setError("");
     try {
-      for (const id of ids) {
+      // Render and preflight every format first, so a failure never leaves a partial export.
+      const rendered: { id: FormatId; blob: Blob }[] = [];
+      for (const id of ids) rendered.push({ id, blob: await renderChecked(FORMATS[id]) });
+      for (const { id, blob } of rendered) {
         const fmt = FORMATS[id];
-        download(
-          await renderToBlob(fmt, render, photos),
-          `${currentScope().id}-${tool}-${slug(name)}-${id}-${fmt.w}x${fmt.h}.png`,
-        );
+        download(blob, `${currentScope().id}-${tool}-${slug(name)}-${id}-${fmt.w}x${fmt.h}.png`);
       }
     } catch (e) {
       setError((e as Error).message);
@@ -330,6 +347,16 @@ export function Workspace({
           <span className="text-center text-[0.66rem] text-stone">Actual size · {feed.label}</span>
         </div>
         <div className="min-w-0 flex-1 space-y-3">
+          {brand.status !== "approved" && (
+            <p className="text-[0.8rem] text-alert">
+              This kit is still a draft. <a className="underline" href={`/b/${brand.id}/kit`}>Review and approve it</a> before exporting.
+            </p>
+          )}
+          {brand.claimsToReview > 0 && (
+            <p className="text-[0.8rem] text-alert">
+              {brand.claimsToReview} claim{brand.claimsToReview === 1 ? " needs" : "s need"} review before exporting. <a className="underline" href={`/b/${brand.id}/kit`}>Review claims</a>
+            </p>
+          )}
           {warnings.length > 0 ? (
             <ul className="space-y-1.5" aria-live="polite">
               {warnings.map((w) => (
@@ -342,11 +369,11 @@ export function Workspace({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : blockers.length === 0 ? (
             <p className="text-[0.8rem] text-ok">
               Looks good. Ready to export.
             </p>
-          )}
+          ) : null}
           {error && <p className="text-[0.8rem] text-alert">{error}</p>}
           {note && <p className="text-[0.8rem] text-ink/85">{note}</p>}
           {progress !== null && (
@@ -363,7 +390,8 @@ export function Workspace({
         <button
           type="button"
           className={`btn btn-sm ${singleLabel === "Download PNG" ? "btn-gloss" : "btn-outline"}`}
-          disabled={busy}
+          disabled={busy || blocked}
+          title={blocked ? blockers.join(" ") : undefined}
           onClick={() => exportFormats([formatId])}
         >
           {busy ? "Exporting…" : video ? `${singleLabel === "Download PNG" ? "Download" : singleLabel} (MP4)` : singleLabel}
@@ -373,7 +401,8 @@ export function Workspace({
           <button
             type="button"
             className="btn btn-outline btn-sm"
-            disabled={busy}
+            disabled={busy || blocked}
+            title={blocked ? blockers.join(" ") : undefined}
             onClick={() => exportFormats(formats)}
           >
             All {formats.length} sizes

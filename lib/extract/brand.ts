@@ -1,6 +1,7 @@
 import "server-only";
 import { ask } from "@/lib/ai";
-import { LookDraftSchema, VoiceDraftSchema, type BrandKit, type KitDraft } from "@/lib/brand/kit";
+import { buildEvidence, isCandidateColor, verifySampleLines } from "@/lib/brand/evidence";
+import { KIT_SCHEMA_VERSION, LookDraftSchema, VoiceDraftSchema, type BrandKit, type KitDraft } from "@/lib/brand/kit";
 import { lum, normalizeColor } from "@/lib/color";
 import { resolveGoogleFont } from "@/lib/google-fonts";
 import type { SourceBundle } from "@/lib/ingest/types";
@@ -88,8 +89,19 @@ export async function finalizeDraft(draft: KitDraft, bundle: SourceBundle): Prom
   const notes = [...draft.notes];
   const palette = draft.visual.palette.flatMap((c) => {
     const hex = normalizeColor(c.hex);
-    if (!hex) notes.push({ field: "palette", confidence: "low", note: `Dropped "${c.hex}" (${c.name}): not a usable colour.` });
-    return hex ? [{ ...c, hex }] : [];
+    if (!hex) {
+      notes.push({ field: "palette", confidence: "low", note: `Dropped "${c.hex}" (${c.name}): not a usable colour.` });
+      return [];
+    }
+    if (bundle.colors.length && !isCandidateColor(hex, bundle)) {
+      notes.push({
+        field: "palette",
+        confidence: "low",
+        note: `Dropped ${hex} (${c.name}): it was not in the extracted colour candidates. Pick from the source colours in the kit.`,
+      });
+      return [];
+    }
+    return [{ ...c, hex }];
   });
 
   // Exactly one dark, one light and one accent.
@@ -136,17 +148,30 @@ export async function finalizeDraft(draft: KitDraft, bundle: SourceBundle): Prom
   }
   if (!logoUrl) notes.push({ field: "logo", confidence: "low", note: "No logo file was found. Upload one in the kit (SVG or a transparent PNG)." });
 
-  return { ...draft, notes, visual: { ...draft.visual, palette, display, body: { ...body, uppercase: false }, logoUrl } };
+  return {
+    ...draft,
+    notes,
+    visual: { ...draft.visual, palette, display, body: { ...body, uppercase: false }, logoUrl },
+  };
 }
 
 /** Wraps a finished draft as a stored kit. */
 export function draftToKit(id: string, draft: KitDraft, input: { website?: string; repo?: string; captions?: string; notes?: string }, bundle: SourceBundle): BrandKit {
   const now = new Date().toISOString();
-  return {
+  const samples = verifySampleLines(draft.voice.sampleLines, bundle);
+  const audited: KitDraft = {
     ...draft,
+    notes: [...draft.notes, ...samples.notes],
+    voice: { ...draft.voice, sampleLines: samples.lines },
+  };
+  const { claims, evidence } = buildEvidence(audited, bundle);
+  return {
+    ...audited,
     id,
     createdAt: now,
     updatedAt: now,
+    schemaVersion: KIT_SCHEMA_VERSION,
+    revision: 1,
     sources: {
       website: bundle.website?.url ?? input.website,
       repo: bundle.repo?.url ?? input.repo,
@@ -154,11 +179,13 @@ export function draftToKit(id: string, draft: KitDraft, input: { website?: strin
       pages: bundle.website?.pages.map((p) => p.url) ?? [],
       repoFiles: bundle.repo?.files.map((f) => f.path) ?? [],
     },
-    logo: draft.visual.logoUrl ? { src: draft.visual.logoUrl, onDark: "white" } : null,
+    logo: audited.visual.logoUrl ? { src: audited.visual.logoUrl, onDark: "white" } : null,
     captions: splitCaptions(input.captions),
     brief: input.notes?.trim() ?? "",
     finish: "flat",
     status: "draft",
+    claims,
+    evidence: [...samples.evidence, ...evidence],
   };
 }
 

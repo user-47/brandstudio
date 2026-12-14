@@ -12,6 +12,8 @@ export interface BrandSummary {
   handle: string;
   site: string;
   status: "draft" | "approved";
+  /** Proposed claims that must be reviewed before export. */
+  claimsToReview: number;
   theme: StudioTheme;
 }
 

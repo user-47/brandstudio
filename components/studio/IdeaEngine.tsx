@@ -6,6 +6,7 @@ import { Section, TextArea } from "@/components/studio/controls";
 import { packToMarkdown } from "@/lib/engine/markdown";
 import { FORMAT_OPTIONS, packName, type ContentPack, type FormatId } from "@/lib/engine/schema";
 import { packToCarousel } from "@/lib/engine/to-carousel";
+import type { QaIssue } from "@/lib/engine/validate";
 import { loadAssets } from "@/lib/studio/draw";
 import { FORMATS } from "@/lib/studio/formats";
 import { renderSlide, slidePhotos } from "@/lib/studio/templates/carousel";
@@ -16,6 +17,8 @@ interface Saved {
   idea: string;
   notes: string;
   pack: ContentPack;
+  /** Deterministic preflight captured when the pack was generated. */
+  qa?: QaIssue[];
   createdAt: string;
   sample?: boolean;
 }
@@ -93,6 +96,7 @@ export function IdeaEngine() {
       const dec = new TextDecoder();
       let buf = "";
       let pack: ContentPack | null = null;
+      let qa: QaIssue[] | undefined;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -104,12 +108,14 @@ export function IdeaEngine() {
           if (!line) continue;
           const msg = JSON.parse(line);
           if (msg.type === "progress") setChars(msg.chars);
-          else if (msg.type === "done") pack = msg.pack;
-          else if (msg.type === "error") throw new Error(msg.message);
+          else if (msg.type === "done") {
+            pack = msg.pack;
+            qa = msg.qa;
+          } else if (msg.type === "error") throw new Error(msg.message);
         }
       }
       if (!pack) throw new Error("The connection closed before the idea finished. Try again.");
-      const entry: Saved = { id: crypto.randomUUID(), idea, notes, pack, createdAt: new Date().toISOString() };
+      const entry: Saved = { id: crypto.randomUUID(), idea, notes, pack, qa, createdAt: new Date().toISOString() };
       persist([entry, ...saved]);
       setActiveId(entry.id);
       setIdea("");
@@ -262,6 +268,23 @@ ${p.linkedin.hashtags.map((h) => `#${h.replace(/^#/, "")}`).join(" ")}` : ""}` :
       </div>
 
       {p.carousel && <SlidePreviews pack={p} />}
+
+      {entry.qa && entry.qa.length > 0 && (
+        <Card title="Preflight checks">
+          <ul className="space-y-2 text-[0.85rem]">
+            {entry.qa.map((issue, i) => (
+              <li key={`${issue.path}-${i}`} className="flex gap-2.5">
+                <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] font-medium uppercase tracking-wide ${issue.level === "error" ? "bg-alert/10 text-alert" : "bg-champagne/25 text-bronze"}`}>
+                  {issue.level}
+                </span>
+                <span>
+                  <span className="font-medium">{issue.path}</span> · {issue.message}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <Card title="Hook options">
         <ol className="list-decimal space-y-1 pl-5 text-[0.9rem]">

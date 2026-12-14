@@ -29,6 +29,7 @@ export default async function BrandLayout({ children, params }: { children: Reac
     handle,
     site: kit.sources.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") ?? "",
     status: kit.status,
+    claimsToReview: new Set(kit.claims.filter((c) => c.status === "proposed").map((c) => `${c.kind}|${c.text.trim()}`)).size,
     theme,
   };
   const families = [...new Set([theme.fonts.display, theme.fonts.body])];

@@ -1,0 +1,136 @@
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { BrandKitSchema, type BrandKit } from "./kit";
+import { renderBible } from "./bible";
+import { syncClaimsWithKit } from "./claims";
+
+const root = await mkdtemp("/home/user47/.hermes/cache/scratch/brand-store-");
+vi.stubEnv("BRAND_DATA_DIR", root);
+const store = await import("./store");
+
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await rm(root, { recursive: true, force: true });
+});
+
+function makeKit(id: string, name: string): BrandKit {
+  return BrandKitSchema.parse({
+    id,
+    name,
+    handles: [],
+    identity: { oneLiner: "One line", whatTheyDo: "What they do", offerings: [], audience: "Audience", location: "", proofPoints: [] },
+    voice: {
+      summary: "Plain",
+      speaker: "we",
+      weAre: [],
+      weAreNot: [],
+      styleRules: [],
+      wordsUse: [],
+      wordsAvoid: [],
+      emoji: "none",
+      spelling: "Canadian",
+      units: "",
+      ctas: [],
+      sampleLines: [],
+    },
+    pillars: [],
+    rules: { truth: [], compliance: [], avoid: [] },
+    platforms: [],
+    notes: [],
+    visual: {
+      palette: [
+        { hex: "#101820", name: "Ink", role: "dark", evidence: "test" },
+        { hex: "#F5F1E8", name: "Paper", role: "light", evidence: "test" },
+        { hex: "#E4572E", name: "Signal", role: "accent", evidence: "test" },
+      ],
+      display: { family: "DM Sans", weight: 700, original: "", uppercase: false },
+      body: { family: "DM Sans", weight: 400, original: "", uppercase: false },
+      feel: "",
+      photography: "",
+      corners: "soft",
+      style: "minimal",
+      logoUrl: "",
+    },
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    sources: { pages: [], repoFiles: [] },
+  });
+}
+
+describe("renderBible claims", () => {
+  it("only includes approved claims and leaves unregistered legacy fields alone", () => {
+    const kit = makeKit("claims", "Claims Co");
+    kit.identity.oneLiner = "Unregistered fact";
+    kit.identity.proofPoints = ["Rejected fact", "Kept fact", "Proposed fact"];
+    kit.claims = [
+      { id: "c1", kind: "proof", text: "Rejected fact", sources: [], supported: false, status: "rejected" },
+      { id: "c2", kind: "proof", text: "Kept fact", sources: [], supported: false, status: "approved" },
+      { id: "c3", kind: "proof", text: "Proposed fact", sources: [], supported: false, status: "proposed" },
+      { id: "c4", kind: "proof", text: "Kept fact", sources: [], supported: false, status: "proposed" },
+    ];
+    const md = renderBible(kit);
+    expect(md).not.toContain("Rejected fact");
+    expect(md).not.toContain("Proposed fact");
+    expect(md).toContain("Kept fact");
+    expect(md).toContain("Unregistered fact");
+  });
+
+  it("omits edited claim-backed text until it is reviewed", () => {
+    const kit = makeKit("edit", "Edit Co");
+    kit.identity.oneLiner = "Edited fact";
+    kit.identity.whatTheyDo = "What we do";
+    kit.claims = [
+      { id: "f1", kind: "fact", text: "Original fact", sources: [], supported: false, status: "approved" },
+      { id: "f2", kind: "fact", text: "What we do", sources: [], supported: false, status: "approved" },
+    ];
+    expect(renderBible(kit)).not.toContain("Edited fact");
+    expect(renderBible(kit)).toContain("What we do");
+
+    const synced = syncClaimsWithKit(kit, kit.claims);
+    expect(synced.find((c) => c.text === "Edited fact")).toMatchObject({ status: "proposed", supported: false });
+    const approved = synced.map((c) => (c.text === "Edited fact" ? { ...c, status: "approved" as const } : c));
+    const md = renderBible({ ...kit, claims: approved });
+    expect(md).toContain("Edited fact");
+    expect(md).not.toContain("Original fact");
+  });
+});
+
+describe("kit versioning", () => {
+  it("writes revision 1 and its snapshot", async () => {
+    const saved = await store.saveKit(makeKit("acme", "Acme"));
+    expect(saved.revision).toBe(1);
+    expect((await store.getKit("acme"))?.name).toBe("Acme");
+    expect((await store.listKitVersions("acme")).map((k) => k.revision)).toEqual([1]);
+    expect((await store.getKitVersion("acme", 1))?.name).toBe("Acme");
+  });
+
+  it("increments revisions and keeps prior snapshots", async () => {
+    await store.saveKit(makeKit("north", "North"));
+    const second = await store.saveKit({ ...makeKit("north", "North 2"), status: "approved" });
+    expect(second.revision).toBe(2);
+    expect((await store.getKit("north"))?.revision).toBe(2);
+    const versions = await store.listKitVersions("north");
+    expect(versions.map((k) => [k.revision, k.name, k.status])).toEqual([
+      [2, "North 2", "approved"],
+      [1, "North", "draft"],
+    ]);
+  });
+
+  it("preserves a pre-versioning kit before moving it to revision 2", async () => {
+    await store.saveKit(makeKit("legacy", "Legacy"));
+    const file = path.join(root, "brands", "legacy", "kit.json");
+    const raw = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...raw, name: "Legacy edited" }, null, 2));
+    await rm(path.join(root, "brands", "legacy", "versions"), { recursive: true, force: true });
+
+    const previous = await store.getKit("legacy");
+    const saved = await store.saveKit({ ...previous!, name: "Legacy next" });
+    expect(saved.revision).toBe(2);
+    const versions = await store.listKitVersions("legacy");
+    expect(versions.map((k) => [k.revision, k.name])).toEqual([
+      [2, "Legacy next"],
+      [1, "Legacy edited"],
+    ]);
+  });
+});

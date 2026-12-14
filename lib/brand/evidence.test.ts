@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+import type { SourceBundle } from "@/lib/ingest/types";
+import { buildEvidence, findSupport, isCandidateColor, verifySampleLines } from "./evidence";
+import type { KitDraft } from "./kit";
+
+const bundle: SourceBundle = {
+  website: {
+    url: "https://acme.test",
+    siteName: "Acme",
+    themeColor: "",
+    socials: [],
+    skipped: [],
+    structured: [],
+    pages: [
+      {
+        url: "https://acme.test/about",
+        title: "About Acme",
+        description: "",
+        headings: ["Built for the long haul"],
+        text: "Acme has repaired 1,200 bikes since 2018. We believe in practical, honest advice.",
+      },
+    ],
+  },
+  repo: { url: "https://github.com/acme/site", description: "", homepage: "", tree: [], files: [{ path: "brand.md", content: "We say clients, not customers." }] },
+  colors: [
+    { hex: "#101820", score: 10, count: 4, contexts: ["token"] },
+    { hex: "#F5F1E8", score: 8, count: 3, contexts: ["background"] },
+    { hex: "#E4572E", score: 6, count: 2, contexts: ["button"] },
+  ],
+  fonts: [],
+  logos: [],
+  images: [],
+  captions: "Real caption: bring your bike in before the snow.",
+  notes: "Never quote a repair price without checking.",
+  warnings: [],
+};
+
+const draft = {
+  name: "Acme",
+  handles: [],
+  identity: {
+    oneLiner: "Acme repairs bikes.",
+    whatTheyDo: "Acme repairs bikes.",
+    offerings: [{ name: "Tune-up", description: "A careful safety check.", url: "https://acme.test/tune-up" }],
+    audience: "Commuters",
+    location: "Calgary",
+    proofPoints: ["Acme has repaired 1,200 bikes since 2018.", "Voted best in the city"],
+  },
+  voice: {
+    summary: "Plain",
+    speaker: "we",
+    weAre: [],
+    weAreNot: [],
+    styleRules: [],
+    wordsUse: [],
+    wordsAvoid: [],
+    emoji: "none",
+    spelling: "Canadian",
+    units: "",
+    ctas: [],
+    sampleLines: ["We believe in practical, honest advice.", "A line nobody said"],
+  },
+  pillars: [],
+  rules: { truth: [], compliance: ["We say clients, not customers."], avoid: [] },
+  platforms: [],
+  notes: [],
+  visual: {
+    palette: [
+      { hex: "#101820", name: "Ink", role: "dark", evidence: "token" },
+      { hex: "#123456", name: "Invented", role: "accent", evidence: "made up" },
+    ],
+    display: { family: "DM Sans", weight: 700, original: "", uppercase: false },
+    body: { family: "DM Sans", weight: 400, original: "", uppercase: false },
+    feel: "",
+    photography: "",
+    corners: "soft",
+    style: "minimal",
+    logoUrl: "",
+  },
+} as KitDraft;
+
+describe("evidence", () => {
+  it("finds exact source text across pages, repo files, captions and notes", () => {
+    expect(findSupport("  We believe in practical, honest advice. ", bundle)[0]?.url).toBe("https://acme.test/about");
+    expect(findSupport("We say clients, not customers.", bundle)[0]?.path).toBe("brand.md");
+    expect(findSupport("bring your bike in before the snow", bundle)[0]?.kind).toBe("captions");
+    expect(findSupport("never quote a repair price", bundle)[0]?.kind).toBe("notes");
+    expect(findSupport("a claim with no source", bundle)).toEqual([]);
+  });
+
+  it("does not match a short claim inside another word", () => {
+    const b: SourceBundle = {
+      ...bundle,
+      website: {
+        ...bundle.website!,
+        pages: [{ url: "https://acme.test/cart", title: "Cart", description: "", headings: [], text: "We started the cart program." }],
+      },
+    };
+    expect(findSupport("art", b)).toEqual([]);
+    expect(findSupport("start", b)).toEqual([]);
+    expect(findSupport("cart", b)).toHaveLength(1);
+  });
+
+  it("treats accented letters as part of a word", () => {
+    const b: SourceBundle = {
+      ...bundle,
+      website: {
+        ...bundle.website!,
+        pages: [{ url: "https://acme.test/cafe", title: "Café", description: "", headings: [], text: "Le café ouvre à 8h." }],
+      },
+    };
+    expect(findSupport("caf", b)).toEqual([]);
+    expect(findSupport("café", b)).toHaveLength(1);
+    expect(findSupport("café ouvre", b)).toHaveLength(1);
+  });
+
+  it("removes sample lines that are not verbatim source quotes", () => {
+    const result = verifySampleLines(draft.voice.sampleLines, bundle);
+    expect(result.lines).toEqual(["We believe in practical, honest advice."]);
+    expect(result.evidence.map((e) => e.status)).toEqual(["verified", "needs_review"]);
+    expect(result.notes[0].field).toBe("voice.sampleLines");
+  });
+
+  it("checks palette colours against the extracted candidates", () => {
+    expect(isCandidateColor("#101820", bundle)).toBe(true);
+    expect(isCandidateColor("#123456", bundle)).toBe(false);
+  });
+
+  it("does not create duplicate claims for repeated text", () => {
+    const d = { ...draft, identity: { ...draft.identity, proofPoints: ["Repeat this", "Repeat this"] } };
+    const { claims } = buildEvidence(d, bundle);
+    expect(claims.filter((c) => c.text === "Repeat this")).toHaveLength(1);
+  });
+
+  it("builds claims with support and keeps every claim proposed for review", () => {
+    const { claims, evidence } = buildEvidence(draft, bundle);
+    const proof = claims.find((c) => c.text === "Acme has repaired 1,200 bikes since 2018.");
+    const invented = claims.find((c) => c.text === "Voted best in the city");
+    expect(proof).toMatchObject({ kind: "proof", supported: true, status: "proposed" });
+    expect(proof?.sources[0].url).toBe("https://acme.test/about");
+    expect(invented).toMatchObject({ supported: false, status: "proposed" });
+    expect(claims.find((c) => c.kind === "offering")?.sources[0].url).toBe("https://acme.test/tune-up");
+    expect(evidence.find((e) => e.field === "visual.palette[1]")?.status).toBe("needs_review");
+  });
+});

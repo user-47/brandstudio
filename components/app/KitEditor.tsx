@@ -27,6 +27,9 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
   const [saved, setSaved] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [history, setHistory] = useState<{ revision: number; updatedAt: string; status: string; name: string }[] | null>(null);
   const dirty = useMemo(() => JSON.stringify(kit) !== JSON.stringify(saved), [kit, saved]);
   const theme = useMemo(() => themeFromKit(kit), [kit]);
 
@@ -53,8 +56,36 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
     if (!r.ok) return setError(j.error ?? "Couldn't save.");
     setKit(j.kit);
     setSaved(j.kit);
+    setHistory(null);
+    setHistoryOpen(false);
     router.refresh();
   }
+
+  async function toggleHistory() {
+    const open = !historyOpen;
+    setHistoryOpen(open);
+    if (!open || history) return;
+    setHistoryBusy(true);
+    const r = await fetch(`/api/brands/${kit.id}/versions`);
+    const j = await r.json().catch(() => ({}));
+    setHistoryBusy(false);
+    if (!r.ok) return setError(j.error ?? "Couldn't load version history.");
+    setHistory(j.versions ?? []);
+  }
+
+  async function loadVersion(revision: number) {
+    setHistoryBusy(true);
+    const r = await fetch(`/api/brands/${kit.id}/versions?revision=${revision}`);
+    const j = await r.json().catch(() => ({}));
+    setHistoryBusy(false);
+    if (!r.ok) return setError(j.error ?? "Couldn't load that version.");
+    setKit({ ...j.kit, revision: saved.revision });
+    setHistoryOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  const setClaim = (id: string, patch: Partial<BrandKit["claims"][number]>) =>
+    set("claims", kit.claims.map((c) => (c.id === id ? { ...c, ...patch } : c)));
 
   async function uploadLogo(kind: "logo" | "logo-dark", file: File | undefined) {
     if (!file) return;
@@ -78,26 +109,68 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
   }
 
   const notes = kit.notes;
+  const evidenceReview = kit.evidence.filter((e) => e.status === "needs_review").length;
   return (
     <div className="max-w-6xl pb-28">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-bronze">Brand kit · {kit.status === "approved" ? "approved" : "draft"}</p>
+          <p className="eyebrow text-bronze">Brand kit · {kit.status === "approved" ? "approved" : "draft"} · rev {kit.revision}</p>
           <h1 className="display mt-2 text-3xl md:text-4xl">{kit.name}</h1>
           <p className="mt-2 max-w-2xl text-ink/70">
             Built from {kit.sources.pages.length} page{kit.sources.pages.length === 1 ? "" : "s"}
             {kit.sources.repoFiles.length ? ` and ${kit.sources.repoFiles.length} repo files` : ""}. Everything the idea engine writes and every design follows this. Edit freely.
           </p>
         </div>
-        <a href={`/api/brands/${kit.id}/bible`} className="text-link text-sm">
-          Download brand bible (.md)
-        </a>
+        <div className="flex items-center gap-4">
+          <button type="button" className="text-link text-sm" onClick={toggleHistory}>
+            {historyOpen ? "Hide history" : "Version history"}
+          </button>
+          <a href={`/api/brands/${kit.id}/bible`} className="text-link text-sm">
+            Download brand bible (.md)
+          </a>
+        </div>
       </div>
 
       {isNew && kit.status === "draft" && (
         <p className="mt-6 rounded-sheet bg-ok/10 px-6 py-4 text-[0.9rem] text-ink ring-1 ring-ok/30">
           The kit is ready. Read it through, fix anything that&rsquo;s off (especially the points below), then <strong>Approve</strong>.
         </p>
+      )}
+
+      {historyOpen && (
+        <Panel
+          title="Version history"
+          description="Load a previous revision into the editor, review it, then save to make it current. Every save keeps a snapshot."
+        >
+          {historyBusy && !history ? (
+            <p className="text-[0.85rem] text-stone">Loading…</p>
+          ) : history && history.length ? (
+            <ul className="divide-y divide-rule">
+              {history.map((v) => (
+                <li key={v.revision} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div>
+                    <p className="text-[0.9rem] font-medium">
+                      Revision {v.revision} · {v.name}
+                    </p>
+                    <p className="text-[0.75rem] text-stone">
+                      {new Date(v.updatedAt).toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" })} · {v.status}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={historyBusy || v.revision === kit.revision}
+                    onClick={() => loadVersion(v.revision)}
+                  >
+                    {v.revision === kit.revision ? "Current" : "Load into editor"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[0.85rem] text-stone">No saved versions yet.</p>
+          )}
+        </Panel>
       )}
 
       {(notes.length > 0 || warnings.length > 0) && (
@@ -118,6 +191,57 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
           </ul>
         </Panel>
       )}
+
+      <Panel
+        title="Claims & evidence"
+        description={`${kit.claims.length} reusable claim${kit.claims.length === 1 ? "" : "s"} · ${evidenceReview} extraction check${evidenceReview === 1 ? "" : "s"} need review. Approve claims before using them as facts.`}
+      >
+        {kit.claims.length === 0 ? (
+          <p className="text-[0.85rem] text-stone">No claims yet. New brand extractions build a claim registry from offerings, proof points and compliance rules.</p>
+        ) : (
+          <ul className="space-y-3">
+            {kit.claims.map((c) => (
+              <li key={c.id} className="rounded-xl bg-white/70 p-4 ring-1 ring-rule">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={c.supported ? "high" : "low"}>{c.kind}</Badge>
+                    <span className="text-[0.72rem] text-stone">{c.supported ? "source found" : "needs a source"}</span>
+                  </div>
+                  <label className="flex items-center gap-2 text-[0.75rem] text-stone">
+                    Review
+                    <select
+                      className="field !w-auto !py-1 !text-[0.78rem]"
+                      value={c.status}
+                      onChange={(e) => setClaim(c.id, { status: e.target.value as BrandKit["claims"][number]["status"] })}
+                    >
+                      <option value="proposed">Proposed</option>
+                      <option value="approved">Approved</option>
+                      <option value="rejected">Rejected</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="mt-2 text-[0.88rem]">{c.text}</p>
+                {c.sources.length > 0 && (
+                  <ul className="mt-2 space-y-1 text-[0.75rem] text-stone">
+                    {c.sources.map((s, i) => (
+                      <li key={`${c.id}-${i}`}>
+                        {s.url ? (
+                          <a className="text-link" href={s.url} target="_blank" rel="noreferrer">
+                            {s.label || s.url}
+                          </a>
+                        ) : (
+                          <span>{s.label || s.path}</span>
+                        )}
+                        {s.quote ? <span> — “{s.quote}”</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
 
       <Panel title="Look" description="Colours, fonts and logo as the canvas studio draws them.">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">

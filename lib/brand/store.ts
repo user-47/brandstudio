@@ -59,10 +59,66 @@ export async function getKit(id: string): Promise<BrandKit | null> {
   return BrandKitSchema.parse(JSON.parse(raw));
 }
 
+function versionDir(id: string) {
+  return path.join(dir(id), "versions");
+}
+
+function versionFile(id: string, revision: number) {
+  return path.join(versionDir(id), `${revision}.json`);
+}
+
+/** Every saved revision, newest first. The current kit is always the highest revision. */
+export async function listKitVersions(id: string): Promise<BrandKit[]> {
+  const names = await readdir(versionDir(id)).catch(() => [] as string[]);
+  const revisions = names
+    .map((n) => /^(\d+)\.json$/.exec(n)?.[1])
+    .filter((n): n is string => Boolean(n))
+    .map(Number)
+    .sort((a, b) => b - a);
+  const kits = await Promise.all(
+    revisions.map(async (revision) => {
+      const raw = await readFile(versionFile(id, revision), "utf8").catch(() => null);
+      if (!raw) return null;
+      try {
+        return BrandKitSchema.parse(JSON.parse(raw));
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return kits.filter((k): k is BrandKit => Boolean(k));
+}
+
+export async function getKitVersion(id: string, revision: number): Promise<BrandKit | null> {
+  if (!Number.isInteger(revision) || revision < 1) return null;
+  const raw = await readFile(versionFile(id, revision), "utf8").catch(() => null);
+  if (!raw) return null;
+  try {
+    return BrandKitSchema.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 export async function saveKit(kit: BrandKit): Promise<BrandKit> {
-  const clean = BrandKitSchema.parse({ ...kit, updatedAt: new Date().toISOString() });
+  const previous = await getKit(kit.id).catch(() => null);
+  const revision = previous ? previous.revision + 1 : 1;
+  const clean = BrandKitSchema.parse({ ...kit, revision, updatedAt: new Date().toISOString() });
   await mkdir(dir(clean.id), { recursive: true });
+  // A kit written before versioning existed gets its current state preserved as revision 1
+  // before the next save moves it forward.
+  if (previous) {
+    await mkdir(versionDir(clean.id), { recursive: true });
+    const previousFile = versionFile(clean.id, previous.revision);
+    const exists = await stat(previousFile).then(
+      () => true,
+      () => false,
+    );
+    if (!exists) await writeFile(previousFile, JSON.stringify(previous, null, 2));
+  }
+  await mkdir(versionDir(clean.id), { recursive: true });
   await writeFile(path.join(dir(clean.id), "kit.json"), JSON.stringify(clean, null, 2));
+  await writeFile(versionFile(clean.id, clean.revision), JSON.stringify(clean, null, 2));
   return clean;
 }
 

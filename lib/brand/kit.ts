@@ -57,6 +57,38 @@ export const NoteSchema = z.object({
   note: z.string().describe("What was inferred or guessed and what a human should check or add."),
 });
 
+/** Where a fact came from. Kept app-side: the extraction model never has to fill this in. */
+export const SourceRefSchema = z.object({
+  kind: z.enum(["website", "repo", "captions", "notes", "manual"]),
+  url: z.string().optional(),
+  path: z.string().optional(),
+  label: z.string().optional(),
+  quote: z.string().optional(),
+});
+
+/** A factual statement the studio may reuse, with its evidence and review state. */
+export const ClaimSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["fact", "offering", "proof", "compliance", "voice"]),
+  text: z.string(),
+  sources: z.array(SourceRefSchema).default([]),
+  /** True when the exact text was located in the source corpus. A human still approves it. */
+  supported: z.boolean().default(false),
+  status: z.enum(["proposed", "approved", "rejected"]).default("proposed"),
+  expiresAt: z.string().optional(),
+});
+
+/** A deterministic check against the source material (verbatim quotes, palette candidates…). */
+export const EvidenceSchema = z.object({
+  id: z.string(),
+  field: z.string(),
+  status: z.enum(["verified", "needs_review"]),
+  note: z.string(),
+  sources: z.array(SourceRefSchema).default([]),
+});
+
+export const KIT_SCHEMA_VERSION = 1;
+
 /**
  * Extraction runs as two calls in parallel (one schema this size compiles to a structured-output
  * grammar the API rejects as too large): who they are and how they sound, and how they look.
@@ -145,6 +177,10 @@ export const BrandKitSchema = KitDraftSchema.extend({
   id: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** App-owned storage version, for migrations. */
+  schemaVersion: z.number().int().default(KIT_SCHEMA_VERSION),
+  /** Monotonic revision, incremented by saveKit. */
+  revision: z.number().int().default(1),
   sources: SourcesSchema,
   logo: LogoSchema.nullable().default(null),
   /** Accent material on canvas: "gloss" is a soft vertical gradient (TNC's champagne), "flat" is the plain colour. */
@@ -155,9 +191,16 @@ export const BrandKitSchema = KitDraftSchema.extend({
   brief: z.string().default(""),
   /** "approved" once a person has reviewed the kit; the studio works either way but nudges until then. */
   status: z.enum(["draft", "approved"]).default("draft"),
+  /** Reusable factual statements and their review state. */
+  claims: z.array(ClaimSchema).default([]),
+  /** Deterministic checks recorded at extraction time. */
+  evidence: z.array(EvidenceSchema).default([]),
 });
 
 export type BrandKit = z.infer<typeof BrandKitSchema>;
+export type SourceRef = z.infer<typeof SourceRefSchema>;
+export type BrandClaim = z.infer<typeof ClaimSchema>;
+export type BrandEvidence = z.infer<typeof EvidenceSchema>;
 
 export const slugify = (s: string) =>
   s
