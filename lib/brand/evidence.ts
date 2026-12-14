@@ -57,9 +57,9 @@ function insideLongerNumber(text: string, start: number, matched: string, starts
     if (punctuation.test(before) && !isGroupingSeparator(before)) return true;
     if (isGroupingSeparator(before)) {
       const left = countDigits(text, start - 2, -1);
-      if (left <= 3) {
+      const right = countDigits(text, start, 1);
+      if (left <= 3 && right <= 3) {
         const beforeLeft = text[start - left - 2];
-        const right = countDigits(text, start, 1);
         const afterRight = text[start + right];
         if (!(beforeLeft && wordChar.test(beforeLeft)) && !(afterRight && wordChar.test(afterRight))) return true;
       }

@@ -202,6 +202,12 @@ describe("evidence", () => {
     expect(findSupport("200", withText("1234 200 bikes"))).toHaveLength(1);
   });
 
+  it("allows standalone 4+ digit numbers next to shorter groups", () => {
+    expect(findSupport("2000", withText("1 2000"))).toHaveLength(1);
+    expect(findSupport("2018", withText("200 2018 bikes"))).toHaveLength(1);
+    expect(findSupport("200", withText("200 2018 bikes"))).toHaveLength(1);
+  });
+
   it("rejects proper substrings of Indian-grouped numbers", () => {
     const indian = withText("12 34 567");
     expect(findSupport("12", indian)).toEqual([]);
