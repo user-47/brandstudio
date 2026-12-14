@@ -5,6 +5,8 @@ import path from "node:path";
 import { BrandKitSchema, type BrandKit } from "./kit";
 import { renderBible } from "./bible";
 import { syncClaimsWithKit } from "./claims";
+import type { CustomLayout } from "@/lib/studio/custom";
+import type { InspirationItem } from "@/lib/studio/reference";
 
 const root = await mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), "brand-store-"));
 vi.stubEnv("BRAND_DATA_DIR", root);
@@ -243,6 +245,50 @@ describe("kit versioning", () => {
     ]);
     expect(await store.brandExists("filerace")).toBe(false);
     expect(await store.getKit("filerace")).toBeNull();
+  });
+
+  it("atomically claims distinct ids for concurrent onboarding", async () => {
+    const ids = await Promise.all(Array.from({ length: 10 }, () => store.claimBrandId("same")));
+    expect(new Set(ids).size).toBe(10);
+    expect(ids).toContain("same");
+    expect(ids).toContain("same-2");
+    for (const id of ids) expect(await store.brandExists(id)).toBe(true);
+    await Promise.all(ids.map((id) => store.deleteBrand(id)));
+  });
+
+  it("does not lose media entries under concurrent adds", async () => {
+    await store.saveKit(makeKit("media", "Media"));
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        store.addMedia("media", [{ src: `/img/${i}.png`, name: `${i}`, width: 1, height: 1, from: "test" }]),
+      ),
+    );
+    const media = await store.listMedia("media");
+    expect(media).toHaveLength(20);
+    expect(new Set(media.map((m) => m.src))).toEqual(new Set(Array.from({ length: 20 }, (_, i) => `/img/${i}.png`)));
+  });
+
+  it("does not lose inspiration or layout entries under concurrent adds", async () => {
+    await store.saveKit(makeKit("boards", "Boards"));
+    const inspiration = (i: number): InspirationItem => ({
+      id: `ref-${i}`,
+      src: `/ref/${i}.png`,
+      name: `Ref ${i}`,
+      createdAt: new Date().toISOString(),
+      match: {} as InspirationItem["match"],
+    });
+    const layout = (i: number): CustomLayout => ({
+      id: `lay-${i}`,
+      name: `Layout ${i}`,
+      createdAt: new Date().toISOString(),
+      spec: { name: `Layout ${i}`, orientation: "portrait", background: "dark", blocks: [] },
+    });
+    await Promise.all([
+      ...Array.from({ length: 20 }, (_, i) => store.addInspiration("boards", inspiration(i))),
+      ...Array.from({ length: 20 }, (_, i) => store.addLayout("boards", layout(i))),
+    ]);
+    expect(await store.listInspiration("boards")).toHaveLength(20);
+    expect(await store.listLayouts("boards")).toHaveLength(20);
   });
 
   it("rejects a stale expected revision", async () => {

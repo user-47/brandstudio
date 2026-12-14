@@ -1,5 +1,5 @@
 import { AiError } from "@/lib/ai";
-import { getKit, listInspiration, readBrandFile, saveInspiration, validId } from "@/lib/brand/store";
+import { getKit, listInspiration, readBrandFile, updateInspiration, validId } from "@/lib/brand/store";
 import { imageInfo } from "@/lib/ingest/image-size";
 import { designLayout } from "@/lib/inspiration/match";
 
@@ -23,7 +23,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ brand: 
   try {
     const layout = await designLayout(kit, { mediaType: TYPES[type], data: buf.toString("base64") }, { note: String(note ?? "").slice(0, 500), signal: req.signal });
     const next = { ...item, layout, layoutId: undefined };
-    await saveInspiration(kit.id, items.map((i) => (i.id === id ? next : i)));
+    await updateInspiration(kit.id, id, (item) => (item.id === id ? next : item));
     return Response.json({ item: next });
   } catch (err) {
     if (err instanceof AiError) return Response.json({ error: err.message }, { status: 502 });

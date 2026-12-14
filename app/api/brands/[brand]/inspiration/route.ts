@@ -1,5 +1,5 @@
 import { AiError } from "@/lib/ai";
-import { getKit, listInspiration, saveFile, saveInspiration, validId } from "@/lib/brand/store";
+import { addInspiration, getKit, listInspiration, removeInspiration, saveFile, validId } from "@/lib/brand/store";
 import { imageInfo } from "@/lib/ingest/image-size";
 import { designLayout, matchDesign } from "@/lib/inspiration/match";
 import type { InspirationItem } from "@/lib/studio/reference";
@@ -44,7 +44,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ brand: 
     const rel = `inspiration/${id}.${type}`;
     const src = await saveFile(kit.id, rel, buf);
     const item: InspirationItem = { id, src, file: rel, name: file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Reference", createdAt: new Date().toISOString(), match, layout };
-    await saveInspiration(kit.id, [item, ...(await listInspiration(kit.id))]);
+    await addInspiration(kit.id, item);
     return Response.json({ item });
   } catch (err) {
     if (err instanceof AiError) return Response.json({ error: err.message }, { status: 502 });
@@ -57,6 +57,5 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ brand
   const kit = await brandOf(params);
   if (!kit) return Response.json({ error: "Not found" }, { status: 404 });
   const id = new URL(req.url).searchParams.get("id");
-  const items = await listInspiration(kit.id);
-  return Response.json({ items: await saveInspiration(kit.id, items.filter((i) => i.id !== id)) });
+  return Response.json({ items: await removeInspiration(kit.id, id ?? "") });
 }

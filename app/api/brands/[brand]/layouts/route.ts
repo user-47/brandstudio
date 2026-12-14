@@ -1,4 +1,4 @@
-import { getKit, listInspiration, listLayouts, saveInspiration, saveLayouts, validId } from "@/lib/brand/store";
+import { addLayout, getKit, listLayouts, removeLayout, setInspirationLayout, validId } from "@/lib/brand/store";
 import { LayoutSpecSchema, type CustomLayout } from "@/lib/studio/custom";
 
 export const runtime = "nodejs";
@@ -23,11 +23,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ brand: 
   const spec = LayoutSpecSchema.safeParse(body?.spec);
   if (!spec.success) return Response.json({ error: "That layout isn't valid." }, { status: 400 });
   const layout: CustomLayout = { id: `lay-${Date.now()}`, name: String(body?.name || spec.data.name).slice(0, 40), spec: spec.data, from: body?.from, createdAt: new Date().toISOString() };
-  const layouts = await saveLayouts(kit.id, [layout, ...(await listLayouts(kit.id))]);
-  if (body?.from) {
-    const items = await listInspiration(kit.id);
-    await saveInspiration(kit.id, items.map((i) => (i.id === body.from ? { ...i, layoutId: layout.id } : i)));
-  }
+  const layouts = await addLayout(kit.id, layout);
+  if (body?.from) await setInspirationLayout(kit.id, body.from, layout.id);
   return Response.json({ layout, layouts });
 }
 
@@ -36,5 +33,5 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ brand
   const kit = await brandOf(params);
   if (!kit) return Response.json({ error: "Not found" }, { status: 404 });
   const id = new URL(req.url).searchParams.get("id");
-  return Response.json({ layouts: await saveLayouts(kit.id, (await listLayouts(kit.id)).filter((l) => l.id !== id)) });
+  return Response.json({ layouts: await removeLayout(kit.id, id ?? "") });
 }

@@ -57,11 +57,19 @@ export async function brandExists(id: string) {
   );
 }
 
-/** A free id based on `base` (acme, acme-2, …). */
-export async function freeId(base: string) {
-  let id = base.slice(0, 44) || "brand";
-  for (let i = 2; await brandExists(id); i++) id = `${base.slice(0, 44)}-${i}`;
-  return id;
+/** Atomically reserves a free id by creating its folder; concurrent callers get different ids. */
+export async function claimBrandId(base: string) {
+  await mkdir(ROOT, { recursive: true });
+  const stem = base.slice(0, 40) || "brand";
+  for (let i = 1; ; i++) {
+    const id = i === 1 ? stem : `${stem}-${i}`;
+    try {
+      await mkdir(dir(id));
+      return id;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
 }
 
 export async function getKit(id: string): Promise<BrandKit | null> {
@@ -158,6 +166,19 @@ async function assertBrandDir(id: string) {
     () => false,
   );
   if (!exists) throw new BrandMissingError();
+}
+
+/** Reads/writes for callers that already hold the brand lock. */
+async function readJsonUnlocked<T>(id: string, rel: string): Promise<T | null> {
+  const raw = await readFile(filePath(id, rel), "utf8").catch(() => null);
+  if (!raw) return null;
+  return JSON.parse(raw) as T;
+}
+
+async function writeJsonUnlocked(id: string, rel: string, value: unknown) {
+  const full = filePath(id, rel);
+  await mkdir(path.dirname(full), { recursive: true });
+  await writeJsonAtomic(full, value);
 }
 
 /** Every saved revision, newest first. The current kit is always the highest revision. */
@@ -302,11 +323,14 @@ export async function listMedia(id: string): Promise<MediaItem[]> {
 }
 
 export async function addMedia(id: string, items: MediaItem[]) {
-  const current = await listMedia(id);
-  const seen = new Set(current.map((m) => m.src));
-  const next = [...items.filter((m) => !seen.has(m.src)), ...current];
-  await saveFile(id, "media/index.json", JSON.stringify(next, null, 2));
-  return next;
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const current = (await readJsonUnlocked<MediaItem[]>(id, "media/index.json")) ?? [];
+    const seen = new Set(current.map((m) => m.src));
+    const next = [...items.filter((m) => !seen.has(m.src)), ...current];
+    await writeJsonUnlocked(id, "media/index.json", next);
+    return next;
+  });
 }
 
 /** The inspiration board (files/inspiration/index.json): designs the brand likes, newest first. */
@@ -316,8 +340,41 @@ export async function listInspiration(id: string): Promise<InspirationItem[]> {
 }
 
 export async function saveInspiration(id: string, items: InspirationItem[]) {
-  await saveFile(id, "inspiration/index.json", JSON.stringify(items, null, 2));
-  return items;
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    await writeJsonUnlocked(id, "inspiration/index.json", items);
+    return items;
+  });
+}
+
+export async function addInspiration(id: string, item: InspirationItem) {
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const current = (await readJsonUnlocked<InspirationItem[]>(id, "inspiration/index.json")) ?? [];
+    const next = [item, ...current];
+    await writeJsonUnlocked(id, "inspiration/index.json", next);
+    return next;
+  });
+}
+
+export async function updateInspiration(id: string, itemId: string, update: (item: InspirationItem) => InspirationItem) {
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const current = (await readJsonUnlocked<InspirationItem[]>(id, "inspiration/index.json")) ?? [];
+    const next = current.map((item) => (item.id === itemId ? update(item) : item));
+    await writeJsonUnlocked(id, "inspiration/index.json", next);
+    return next;
+  });
+}
+
+export async function removeInspiration(id: string, itemId: string) {
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const current = (await readJsonUnlocked<InspirationItem[]>(id, "inspiration/index.json")) ?? [];
+    const next = current.filter((item) => item.id !== itemId);
+    await writeJsonUnlocked(id, "inspiration/index.json", next);
+    return next;
+  });
 }
 
 /** The brand's own layouts, made from designs it liked (files/layouts/index.json), newest first. */
@@ -327,6 +384,40 @@ export async function listLayouts(id: string): Promise<CustomLayout[]> {
 }
 
 export async function saveLayouts(id: string, layouts: CustomLayout[]) {
-  await saveFile(id, "layouts/index.json", JSON.stringify(layouts, null, 2));
-  return layouts;
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    await writeJsonUnlocked(id, "layouts/index.json", layouts);
+    return layouts;
+  });
+}
+
+export async function addLayout(id: string, layout: CustomLayout) {
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const current = (await readJsonUnlocked<CustomLayout[]>(id, "layouts/index.json")) ?? [];
+    const next = [layout, ...current];
+    await writeJsonUnlocked(id, "layouts/index.json", next);
+    return next;
+  });
+}
+
+export async function removeLayout(id: string, layoutId: string) {
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const current = (await readJsonUnlocked<CustomLayout[]>(id, "layouts/index.json")) ?? [];
+    const next = current.filter((layout) => layout.id !== layoutId);
+    await writeJsonUnlocked(id, "layouts/index.json", next);
+    return next;
+  });
+}
+
+/** Sets the saved layout id on an inspiration item without losing concurrent board updates. */
+export async function setInspirationLayout(id: string, fromId: string, layoutId: string) {
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const current = (await readJsonUnlocked<InspirationItem[]>(id, "inspiration/index.json")) ?? [];
+    const next = current.map((item) => (item.id === fromId ? { ...item, layoutId } : item));
+    await writeJsonUnlocked(id, "inspiration/index.json", next);
+    return next;
+  });
 }
