@@ -87,22 +87,31 @@ export async function extractKit(bundle: SourceBundle, opts: { onProgress?: (cha
 /** Checks and repairs what code can check, and notes every change. */
 export async function finalizeDraft(draft: KitDraft, bundle: SourceBundle): Promise<KitDraft> {
   const notes = [...draft.notes];
-  const palette = draft.visual.palette.flatMap((c) => {
-    const hex = normalizeColor(c.hex);
-    if (!hex) {
-      notes.push({ field: "palette", confidence: "low", note: `Dropped "${c.hex}" (${c.name}): not a usable colour.` });
-      return [];
-    }
-    if (bundle.colors.length && !isCandidateColor(hex, bundle)) {
-      notes.push({
-        field: "palette",
-        confidence: "low",
-        note: `Dropped ${hex} (${c.name}): it was not in the extracted colour candidates. Pick from the source colours in the kit.`,
-      });
-      return [];
-    }
-    return [{ ...c, hex }];
-  });
+  const palette = bundle.colors.length
+    ? draft.visual.palette.flatMap((c) => {
+        const hex = normalizeColor(c.hex);
+        if (!hex) {
+          notes.push({ field: "palette", confidence: "low", note: `Dropped "${c.hex}" (${c.name}): not a usable colour.` });
+          return [];
+        }
+        if (!isCandidateColor(hex, bundle)) {
+          notes.push({
+            field: "palette",
+            confidence: "low",
+            note: `Dropped ${hex} (${c.name}): it was not in the extracted colour candidates. Pick from the source colours in the kit.`,
+          });
+          return [];
+        }
+        return [{ ...c, hex }];
+      })
+    : [];
+  if (!bundle.colors.length && draft.visual.palette.length) {
+    notes.push({
+      field: "palette",
+      confidence: "low",
+      note: "No source colours were extracted, so model-suggested colours were not used. Set the real colours in the kit.",
+    });
+  }
 
   // Exactly one dark, one light and one accent.
   const fixRole = (role: "dark" | "light" | "accent", pickFrom: () => (typeof palette)[number] | undefined) => {
