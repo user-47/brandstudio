@@ -1,5 +1,6 @@
 import { BrandKitSchema } from "@/lib/brand/kit";
 import { applyClaimReview, syncClaimsWithKit } from "@/lib/brand/claims";
+import { evidenceInputs, markEvidenceStale } from "@/lib/brand/evidence";
 import { deleteBrand, getKit, RevisionConflictError, saveKit, validId } from "@/lib/brand/store";
 
 export const runtime = "nodejs";
@@ -42,8 +43,9 @@ export async function PUT(req: Request, { params }: Ctx) {
   // Always reconcile: editing an older kit with no claims yet backfills its claim-backed fields
   // as proposed, so unreviewed text cannot slip into the brand bible as legacy content.
   const claims = syncClaimsWithKit(parsed.data, reviewed);
+  const evidence = markEvidenceStale(current.evidence, evidenceInputs(current) !== evidenceInputs(parsed.data));
   try {
-    return Response.json({ kit: await saveKit({ ...parsed.data, claims, evidence: current.evidence }, expectedRevision) });
+    return Response.json({ kit: await saveKit({ ...parsed.data, claims, evidence }, expectedRevision) });
   } catch (error) {
     if (error instanceof RevisionConflictError) return Response.json({ error: error.message }, { status: 409 });
     throw error;

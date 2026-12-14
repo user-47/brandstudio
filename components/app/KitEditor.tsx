@@ -194,7 +194,7 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
 
       <Panel
         title="Claims & evidence"
-        description={`${kit.claims.length} reusable claim${kit.claims.length === 1 ? "" : "s"} · ${evidenceReview} extraction check${evidenceReview === 1 ? "" : "s"} need review. Approve claims before using them as facts.`}
+        description={`${kit.claims.length} reusable claim${kit.claims.length === 1 ? "" : "s"} · ${evidenceReview} extraction-time check${evidenceReview === 1 ? "" : "s"} need review. Approve claims before using them as facts.`}
       >
         {kit.claims.length === 0 ? (
           <p className="text-[0.85rem] text-stone">No claims yet. New brand extractions build a claim registry from offerings, proof points and compliance rules.</p>

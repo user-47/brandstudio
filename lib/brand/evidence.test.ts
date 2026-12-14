@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SourceBundle } from "@/lib/ingest/types";
-import { buildEvidence, findSupport, isCandidateColor, verifySampleLines } from "./evidence";
-import type { KitDraft } from "./kit";
+import { buildEvidence, evidenceInputs, findSupport, isCandidateColor, markEvidenceStale, verifySampleLines } from "./evidence";
+import type { BrandKit, KitDraft } from "./kit";
 
 const bundle: SourceBundle = {
   website: {
@@ -114,6 +114,18 @@ describe("evidence", () => {
     expect(findSupport("café ouvre", b)).toHaveLength(1);
   });
 
+  it("treats combining marks as part of a word", () => {
+    const b: SourceBundle = {
+      ...bundle,
+      website: {
+        ...bundle.website!,
+        pages: [{ url: "https://acme.test/hindi", title: "Hindi", description: "", headings: [], text: "कि works" }],
+      },
+    };
+    expect(findSupport("क", b)).toEqual([]);
+    expect(findSupport("कि", b)).toHaveLength(1);
+  });
+
   it("removes sample lines that are not verbatim source quotes", () => {
     const result = verifySampleLines(draft.voice.sampleLines, bundle);
     expect(result.lines).toEqual(["We believe in practical, honest advice."]);
@@ -141,5 +153,29 @@ describe("evidence", () => {
     expect(invented).toMatchObject({ supported: false, status: "proposed" });
     expect(claims.find((c) => c.kind === "offering")?.sources[0].url).toBe("https://acme.test/tune-up");
     expect(evidence.find((e) => e.field === "visual.palette[1]")?.status).toBe("needs_review");
+  });
+});
+
+describe("evidence freshness", () => {
+  const base = {
+    identity: { oneLiner: "One", whatTheyDo: "Two", offerings: [], proofPoints: [] },
+    rules: { compliance: [] },
+    visual: { palette: [] },
+    voice: { sampleLines: [] },
+  } as unknown as BrandKit;
+
+  it("only changes when evidence-bearing fields change", () => {
+    expect(evidenceInputs(base)).toBe(evidenceInputs({ ...base, name: "Renamed" } as BrandKit));
+    expect(evidenceInputs(base)).not.toBe(
+      evidenceInputs({ ...base, identity: { ...base.identity, oneLiner: "Changed" } }),
+    );
+  });
+
+  it("marks verified entries for re-review when the kit changes", () => {
+    const entries = [{ id: "e", field: "f", status: "verified" as const, note: "Source matched.", sources: [] }];
+    const next = markEvidenceStale(entries, true);
+    expect(next[0].status).toBe("needs_review");
+    expect(next[0].note).toMatch(/kit changed after extraction/i);
+    expect(markEvidenceStale(entries, false)).toBe(entries);
   });
 });

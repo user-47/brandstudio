@@ -1,6 +1,6 @@
 import { normalizeColor } from "@/lib/color";
 import type { SourceBundle } from "@/lib/ingest/types";
-import type { BrandClaim, BrandEvidence, KitDraft, SourceRef } from "./kit";
+import type { BrandClaim, BrandEvidence, BrandKit, KitDraft, SourceRef } from "./kit";
 
 /**
  * Deterministic evidence checks for extracted kits. The model proposes; code verifies what it
@@ -24,10 +24,10 @@ const clean = (s: string) =>
     .trim()
     .toLowerCase();
 
-/** Whole-phrase match: a short claim like "art" must not match the middle of "started" or "café". */
+/** Whole-phrase match: a short claim like "art" must not match inside "started", "café" or "कि". */
 function containsPhrase(haystack: string, needle: string): boolean {
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u").test(haystack);
+  return new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}])${escaped}(?=$|[^\\p{L}\\p{N}\\p{M}])`, "u").test(haystack);
 }
 
 /** Finds an exact, case/whitespace-insensitive copy of `text` in the source corpus. */
@@ -68,6 +68,29 @@ function corpus(bundle: SourceBundle): Corpus[] {
 
 const keyOf = (s: SourceRef) => JSON.stringify([s.kind, s.url ?? "", s.path ?? "", s.quote ?? ""]);
 const dedupe = (refs: SourceRef[]) => [...new Map(refs.map((r) => [keyOf(r), r])).values()];
+
+/** The fields whose extraction-time evidence becomes stale when a person edits them. */
+export function evidenceInputs(kit: BrandKit): string {
+  return JSON.stringify({
+    oneLiner: kit.identity.oneLiner,
+    whatTheyDo: kit.identity.whatTheyDo,
+    offerings: kit.identity.offerings,
+    proofPoints: kit.identity.proofPoints,
+    compliance: kit.rules.compliance,
+    palette: kit.visual.palette,
+    sampleLines: kit.voice.sampleLines,
+  });
+}
+
+/** Marks extraction checks for re-review after the fields they describe change. */
+export function markEvidenceStale(evidence: BrandEvidence[], changed: boolean): BrandEvidence[] {
+  if (!changed) return evidence;
+  return evidence.map((entry) => {
+    if (entry.status !== "verified") return entry;
+    const note = entry.note ? `${entry.note} ` : "";
+    return { ...entry, status: "needs_review", note: `${note}The kit changed after extraction; re-check this.` };
+  });
+}
 
 /** True when a normalized hex was present in the extracted colour candidates. */
 export function isCandidateColor(hex: string, bundle: SourceBundle): boolean {
