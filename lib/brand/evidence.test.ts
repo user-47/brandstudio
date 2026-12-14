@@ -263,6 +263,22 @@ describe("evidence", () => {
     expect(claims.filter((c) => c.text === "Repeat this")).toHaveLength(1);
   });
 
+  it("skips blank offerings when building claims", () => {
+    const d = {
+      ...draft,
+      identity: {
+        ...draft.identity,
+        offerings: [
+          { name: "", description: "", url: "" },
+          { name: "", description: "Repair", url: "" },
+          { name: "Tune-up", description: "", url: "" },
+        ],
+      },
+    };
+    const { claims } = buildEvidence(d, bundle);
+    expect(claims.filter((c) => c.kind === "offering").map((c) => c.text)).toEqual(["Repair", "Tune-up"]);
+  });
+
   it("builds claims with support and keeps every claim proposed for review", () => {
     const { claims, evidence } = buildEvidence(draft, bundle);
     const proof = claims.find((c) => c.text === "Acme has repaired 1,200 bikes since 2018.");

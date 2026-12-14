@@ -1,6 +1,6 @@
 import { normalizeColor } from "@/lib/color";
 import type { SourceBundle } from "@/lib/ingest/types";
-import type { BrandClaim, BrandEvidence, BrandKit, KitDraft, SourceRef } from "./kit";
+import { offeringText, type BrandClaim, type BrandEvidence, type BrandKit, type KitDraft, type SourceRef } from "./kit";
 
 /**
  * Deterministic evidence checks for extracted kits. The model proposes; code verifies what it
@@ -247,7 +247,7 @@ export function buildEvidence(draft: KitDraft, bundle: SourceBundle): { claims: 
   addClaim("fact", draft.identity.oneLiner);
   addClaim("fact", draft.identity.whatTheyDo);
   for (const o of draft.identity.offerings) {
-    addClaim("offering", `${o.name}: ${o.description}`, o.url ? [{ kind: "website", url: o.url, label: "Offering page" }] : []);
+    addClaim("offering", offeringText(o), o.url ? [{ kind: "website", url: o.url, label: "Offering page" }] : []);
   }
   for (const p of draft.identity.proofPoints) addClaim("proof", p);
   for (const c of draft.rules.compliance) addClaim("compliance", c);

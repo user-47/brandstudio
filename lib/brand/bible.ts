@@ -1,4 +1,4 @@
-import type { BrandClaim, BrandKit } from "./kit";
+import { offeringText, type BrandClaim, type BrandKit } from "./kit";
 import { preferredStatus } from "./claims";
 import { themeFromKit } from "./theme";
 
@@ -32,10 +32,18 @@ export function renderBible(k: BrandKit): string {
   if (keep(k.identity.whatTheyDo, "fact")) out.push("", k.identity.whatTheyDo);
   out.push("");
   if (k.identity.location) out.push(`**Based in / serving:** ${k.identity.location}`, "");
-  const offerings = k.identity.offerings.filter((o) => keep(`${o.name}: ${o.description}`, "offering"));
+  const offerings = k.identity.offerings.filter((o) => {
+    const text = offeringText(o);
+    return Boolean(text) && keep(text, "offering");
+  });
   if (offerings.length) {
     out.push("**Offerings**", "");
-    for (const o of offerings) out.push(`- **${o.name}**: ${o.description}${o.url ? ` (${o.url})` : ""}`);
+    for (const o of offerings) {
+      const name = o.name.trim();
+      const description = o.description.trim();
+      const label = name && description ? `**${name}**: ${description}` : name ? `**${name}**` : description;
+      out.push(`- ${label}${o.url ? ` (${o.url})` : ""}`);
+    }
     out.push("");
   }
   const proof = k.identity.proofPoints.filter((p) => keep(p, "proof"));

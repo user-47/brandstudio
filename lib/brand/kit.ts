@@ -33,6 +33,14 @@ export const OfferingSchema = z.object({
   url: z.string().describe("Page URL on their site, or empty."),
 });
 
+/** Claim/render text for an offering; blank rows produce no claim. */
+export function offeringText(offering: { name: string; description: string }): string {
+  const name = offering.name.trim();
+  const description = offering.description.trim();
+  if (name && description) return `${name}: ${description}`;
+  return name || description;
+}
+
 export const ColorSchema = z.object({
   hex,
   name: z.string().describe("A short human name, e.g. 'Deep Espresso', 'Signal Orange'."),

@@ -1,4 +1,4 @@
-import type { BrandClaim, BrandKit } from "./kit";
+import { offeringText, type BrandClaim, type BrandKit } from "./kit";
 
 const STATUSES = new Set<BrandClaim["status"]>(["proposed", "approved", "rejected"]);
 
@@ -53,7 +53,7 @@ function claimTexts(kit: BrandClaimSource): { kind: BrandClaim["kind"]; text: st
   };
   add("fact", kit.identity.oneLiner);
   add("fact", kit.identity.whatTheyDo);
-  for (const o of kit.identity.offerings) add("offering", `${o.name}: ${o.description}`);
+  for (const o of kit.identity.offerings) add("offering", offeringText(o));
   for (const p of kit.identity.proofPoints) add("proof", p);
   for (const c of kit.rules.compliance) add("compliance", c);
   return out;

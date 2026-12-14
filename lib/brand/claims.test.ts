@@ -38,6 +38,30 @@ describe("syncClaimsWithKit", () => {
     expect(added?.id).toMatch(/^manual-proof-/);
   });
 
+  it("skips blank offerings and keeps partial ones", () => {
+    const blankKit = {
+      identity: {
+        oneLiner: "",
+        whatTheyDo: "",
+        offerings: [{ name: "", description: "", url: "" }],
+        proofPoints: [],
+      },
+      rules: { compliance: [] },
+    } as unknown as BrandKit;
+    expect(syncClaimsWithKit(blankKit, [])).toEqual([]);
+    const partial = {
+      ...blankKit,
+      identity: {
+        ...blankKit.identity,
+        offerings: [
+          { name: "", description: "Repair", url: "" },
+          { name: "Tune-up", description: "", url: "" },
+        ],
+      },
+    } as BrandKit;
+    expect(syncClaimsWithKit(partial, []).map((c) => c.text)).toEqual(["Repair", "Tune-up"]);
+  });
+
   it("backfills proposed claims for a legacy kit with no registry", () => {
     const legacy = {
       identity: { oneLiner: "Legacy fact", whatTheyDo: "What we do", offerings: [], proofPoints: ["Legacy proof"] },

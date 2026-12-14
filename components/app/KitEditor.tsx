@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBrand } from "@/components/studio/BrandContext";
 import type { BrandColor, BrandKit, Pillar } from "@/lib/brand/kit";
-import { slugify } from "@/lib/brand/kit";
+import { offeringText, slugify } from "@/lib/brand/kit";
 import { themeFromKit } from "@/lib/brand/theme";
 import { STYLES, type StyleId } from "@/lib/brand/styles";
 import { contrast, isHex } from "@/lib/color";
@@ -327,7 +327,7 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
         <Lines
           label="Offerings"
           hint="One per line: Name: description"
-          value={kit.identity.offerings.map((o) => `${o.name}: ${o.description}`)}
+          value={kit.identity.offerings.map((o) => offeringText(o))}
           onChange={(rows) => setIn("identity", { offerings: rows.map((r) => ({ name: r.split(":")[0].trim(), description: r.split(":").slice(1).join(":").trim(), url: kit.identity.offerings.find((o) => o.name === r.split(":")[0].trim())?.url ?? "" })) })}
           rows={5}
         />

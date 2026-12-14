@@ -97,6 +97,28 @@ describe("renderBible claims", () => {
     expect(renderBible(kit)).toContain("No guaranteed rankings");
   });
 
+  it("omits blank offerings and renders partial ones cleanly", () => {
+    const kit = makeKit("blank-offer", "Blank Offer");
+    kit.identity.offerings = [
+      { name: "", description: "", url: "" },
+      { name: "", description: "Repair", url: "" },
+      { name: "Tune-up", description: "", url: "" },
+    ];
+    kit.claims = [
+      { id: "o1", kind: "offering", text: "Repair", sources: [], supported: false, status: "approved" },
+      { id: "o2", kind: "offering", text: "Tune-up", sources: [], supported: false, status: "approved" },
+    ];
+    const md = renderBible(kit);
+    expect(md).toContain("- Repair");
+    expect(md).toContain("- **Tune-up**");
+    expect(md).not.toContain("** :**");
+    expect(md).not.toContain("- **:**");
+    const blank = makeKit("blank-only", "Blank Only");
+    blank.identity.offerings = [{ name: "", description: "", url: "" }];
+    blank.claims = [];
+    expect(renderBible(blank)).not.toContain("**Offerings**");
+  });
+
   it("omits edited claim-backed text until it is reviewed", () => {
     const kit = makeKit("edit", "Edit Co");
     kit.identity.oneLiner = "Edited fact";
