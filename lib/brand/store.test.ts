@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { BrandKitSchema, type BrandKit } from "./kit";
 import { renderBible } from "./bible";
 import { syncClaimsWithKit } from "./claims";
 
-const root = await mkdtemp("/home/user47/.hermes/cache/scratch/brand-store-");
+const root = await mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), "brand-store-"));
 vi.stubEnv("BRAND_DATA_DIR", root);
 const store = await import("./store");
 
@@ -124,6 +125,9 @@ describe("kit versioning", () => {
     await writeFile(file, JSON.stringify({ ...raw, name: "Legacy edited" }, null, 2));
     await rm(path.join(root, "brands", "legacy", "versions"), { recursive: true, force: true });
 
+    const before = await store.listKitVersions("legacy");
+    expect(before.map((k) => [k.revision, k.name])).toEqual([[1, "Legacy edited"]]);
+
     const previous = await store.getKit("legacy");
     const saved = await store.saveKit({ ...previous!, name: "Legacy next" });
     expect(saved.revision).toBe(2);
@@ -132,5 +136,22 @@ describe("kit versioning", () => {
       [2, "Legacy next"],
       [1, "Legacy edited"],
     ]);
+  });
+
+  it("serializes concurrent saves without losing revisions", async () => {
+    const base = makeKit("race", "Race 0");
+    await Promise.all(Array.from({ length: 6 }, (_, i) => store.saveKit({ ...base, name: `Race ${i + 1}` })));
+    expect((await store.getKit("race"))?.revision).toBe(6);
+    const versions = await store.listKitVersions("race");
+    expect(versions.map((k) => k.revision)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(new Set(versions.map((k) => k.name))).toEqual(new Set(["Race 1", "Race 2", "Race 3", "Race 4", "Race 5", "Race 6"]));
+  });
+
+  it("rejects a stale expected revision", async () => {
+    const first = await store.saveKit(makeKit("conflict", "One"));
+    const second = await store.saveKit({ ...first, name: "Two" }, first.revision);
+    expect(second.revision).toBe(2);
+    await expect(store.saveKit({ ...first, name: "Stale" }, first.revision)).rejects.toBeInstanceOf(store.RevisionConflictError);
+    expect((await store.getKit("conflict"))?.name).toBe("Two");
   });
 });

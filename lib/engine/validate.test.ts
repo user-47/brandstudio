@@ -64,6 +64,18 @@ describe("validatePack", () => {
     expect(JSON.stringify(p)).toBe(before);
   });
 
+  it("rejects layouts that do not belong to the slide kind", () => {
+    const p = valid();
+    p.carousel!.slides[0].layout = "standard";
+    p.carousel!.slides[1].layout = "photo-cover";
+    p.carousel!.slides[3].layout = "stat";
+    const issues = validatePack(p);
+    for (const i of [0, 1, 3]) {
+      expect(issues.some((issue) => issue.path === `carousel.slides[${i}].layout` && issue.level === "error")).toBe(true);
+    }
+    expect(hasBlockingIssue(issues)).toBe(true);
+  });
+
   it("checks layout-specific copy and hashtag counts", () => {
     const p = valid();
     p.carousel!.slides[1] = slide("text", { layout: "number", eyebrow: "Tip", title: "No numeral", body: "Body" });

@@ -1,4 +1,4 @@
-import { addMedia, getKit, saveFile, saveKit, validId } from "@/lib/brand/store";
+import { addMedia, getKit, RevisionConflictError, saveFile, saveKit, validId } from "@/lib/brand/store";
 import { imageInfo, isSvg } from "@/lib/ingest/image-size";
 
 export const runtime = "nodejs";
@@ -26,8 +26,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ brand: 
     if (!ext || ext === "gif" || ext === "jpg") return Response.json({ error: "Use an SVG or a transparent PNG/WebP for the logo." }, { status: 400 });
     const src = await saveFile(brand, `logo/${kind}-${Date.now()}.${ext}`, buf);
     const logo = kind === "logo" ? { onDark: "white" as const, ...kit.logo, src } : { src: kit.logo?.src ?? src, ...kit.logo, darkSrc: src, onDark: "custom" as const };
-    const saved = await saveKit({ ...kit, logo });
-    return Response.json({ kit: saved });
+    try {
+      const saved = await saveKit({ ...kit, logo }, kit.revision);
+      return Response.json({ kit: saved });
+    } catch (error) {
+      if (error instanceof RevisionConflictError) return Response.json({ error: error.message }, { status: 409 });
+      throw error;
+    }
   }
 
   const added = [];

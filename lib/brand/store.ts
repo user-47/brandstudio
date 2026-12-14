@@ -1,5 +1,5 @@
 import "server-only";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, rm, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { BrandKitSchema, type BrandKit } from "./kit";
 import type { InspirationItem } from "@/lib/studio/reference";
@@ -67,13 +67,64 @@ function versionFile(id: string, revision: number) {
   return path.join(versionDir(id), `${revision}.json`);
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Serializes kit saves across requests/processes so revision allocation cannot race. */
+async function withSaveLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  await mkdir(dir(id), { recursive: true });
+  const lock = path.join(dir(id), ".save-lock");
+  const started = Date.now();
+  let handle: FileHandle;
+  for (;;) {
+    try {
+      handle = await open(lock, "wx");
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const info = await stat(lock).catch(() => null);
+      if (info && Date.now() - info.mtimeMs > 30_000) {
+        await unlink(lock).catch(() => {});
+        continue;
+      }
+      if (Date.now() - started > 15_000) throw new Error("Timed out waiting for another save to finish.");
+      await sleep(25);
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await handle.close().catch(() => {});
+    await unlink(lock).catch(() => {});
+  }
+}
+
+/** Writes JSON to a temp file and renames it, so readers never see a partial file. */
+async function writeJsonAtomic(file: string, value: unknown) {
+  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  try {
+    await writeFile(tmp, JSON.stringify(value, null, 2));
+    await rename(tmp, file);
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+export class RevisionConflictError extends Error {
+  constructor() {
+    super("This kit changed since you opened it. Reload the latest revision before saving.");
+    this.name = "RevisionConflictError";
+  }
+}
+
 /** Every saved revision, newest first. The current kit is always the highest revision. */
 export async function listKitVersions(id: string): Promise<BrandKit[]> {
+  const current = await getKit(id);
   const names = await readdir(versionDir(id)).catch(() => [] as string[]);
   const revisions = names
     .map((n) => /^(\d+)\.json$/.exec(n)?.[1])
     .filter((n): n is string => Boolean(n))
     .map(Number)
+    .filter((revision) => !current || revision <= current.revision)
     .sort((a, b) => b - a);
   const kits = await Promise.all(
     revisions.map(async (revision) => {
@@ -86,13 +137,18 @@ export async function listKitVersions(id: string): Promise<BrandKit[]> {
       }
     }),
   );
-  return kits.filter((k): k is BrandKit => Boolean(k));
+  const saved = kits.filter((k): k is BrandKit => Boolean(k));
+  if (current && !saved.some((k) => k.revision === current.revision)) return [current, ...saved];
+  return saved;
 }
 
 export async function getKitVersion(id: string, revision: number): Promise<BrandKit | null> {
   if (!Number.isInteger(revision) || revision < 1) return null;
   const raw = await readFile(versionFile(id, revision), "utf8").catch(() => null);
-  if (!raw) return null;
+  if (!raw) {
+    const current = await getKit(id);
+    return current?.revision === revision ? current : null;
+  }
   try {
     return BrandKitSchema.parse(JSON.parse(raw));
   } catch {
@@ -100,26 +156,33 @@ export async function getKitVersion(id: string, revision: number): Promise<Brand
   }
 }
 
-export async function saveKit(kit: BrandKit): Promise<BrandKit> {
-  const previous = await getKit(kit.id).catch(() => null);
-  const revision = previous ? previous.revision + 1 : 1;
-  const clean = BrandKitSchema.parse({ ...kit, revision, updatedAt: new Date().toISOString() });
-  await mkdir(dir(clean.id), { recursive: true });
-  // A kit written before versioning existed gets its current state preserved as revision 1
-  // before the next save moves it forward.
-  if (previous) {
+export async function saveKit(kit: BrandKit, expectedRevision?: number): Promise<BrandKit> {
+  return withSaveLock(kit.id, async () => {
+    const previous = await getKit(kit.id).catch(() => null);
+    if (expectedRevision !== undefined && previous?.revision !== expectedRevision) {
+      throw new RevisionConflictError();
+    }
+    const revision = previous ? previous.revision + 1 : 1;
+    const clean = BrandKitSchema.parse({ ...kit, revision, updatedAt: new Date().toISOString() });
+    await mkdir(dir(clean.id), { recursive: true });
+    // A kit written before versioning existed gets its current state preserved as revision 1
+    // before the next save moves it forward.
+    if (previous) {
+      await mkdir(versionDir(clean.id), { recursive: true });
+      const previousFile = versionFile(clean.id, previous.revision);
+      const exists = await stat(previousFile).then(
+        () => true,
+        () => false,
+      );
+      if (!exists) await writeJsonAtomic(previousFile, previous);
+    }
     await mkdir(versionDir(clean.id), { recursive: true });
-    const previousFile = versionFile(clean.id, previous.revision);
-    const exists = await stat(previousFile).then(
-      () => true,
-      () => false,
-    );
-    if (!exists) await writeFile(previousFile, JSON.stringify(previous, null, 2));
-  }
-  await mkdir(versionDir(clean.id), { recursive: true });
-  await writeFile(path.join(dir(clean.id), "kit.json"), JSON.stringify(clean, null, 2));
-  await writeFile(versionFile(clean.id, clean.revision), JSON.stringify(clean, null, 2));
-  return clean;
+    // Snapshot first, then atomically swap the current pointer. A crash can leave an unused
+    // snapshot, but never a current kit without its snapshot; history filters future orphans.
+    await writeJsonAtomic(versionFile(clean.id, clean.revision), clean);
+    await writeJsonAtomic(path.join(dir(clean.id), "kit.json"), clean);
+    return clean;
+  });
 }
 
 export async function saveSources(id: string, sources: unknown) {

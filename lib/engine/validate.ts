@@ -13,6 +13,13 @@ const text = (v: unknown) => (typeof v === "string" ? v : "");
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
+const LAYOUTS_FOR_KIND: Record<"cover" | "text" | "question" | "end", readonly string[]> = {
+  cover: ["photo-cover", "type-cover", "framed-cover"],
+  text: ["standard", "number", "quote", "stat", "split", "checklist", "plans"],
+  question: ["standard"],
+  end: ["standard"],
+};
+
 function maxLength(issues: QaIssue[], path: string, value: string, max: number, label: string) {
   if ([...value].length > max) {
     issues.push({ level: "error", path, message: `${label} is ${[...value].length} characters; the studio limit is ${max}.` });
@@ -55,6 +62,14 @@ export function validatePack(pack: ContentPack): QaIssue[] {
 
     slides.forEach((slide, i) => {
       const p = `carousel.slides[${i}]`;
+      const allowedLayouts = LAYOUTS_FOR_KIND[slide.kind];
+      if (slide.layout && !allowedLayouts.includes(slide.layout)) {
+        issues.push({
+          level: "error",
+          path: `${p}.layout`,
+          message: `Layout "${slide.layout}" is not valid for a ${slide.kind} slide.`,
+        });
+      }
       const eyebrow = text(slide.eyebrow);
       const title = text(slide.title);
       const body = text(slide.body);

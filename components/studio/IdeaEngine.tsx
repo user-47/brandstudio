@@ -6,7 +6,7 @@ import { Section, TextArea } from "@/components/studio/controls";
 import { packToMarkdown } from "@/lib/engine/markdown";
 import { FORMAT_OPTIONS, packName, type ContentPack, type FormatId } from "@/lib/engine/schema";
 import { packToCarousel } from "@/lib/engine/to-carousel";
-import type { QaIssue } from "@/lib/engine/validate";
+import { hasBlockingIssue, type QaIssue } from "@/lib/engine/validate";
 import { loadAssets } from "@/lib/studio/draw";
 import { FORMATS } from "@/lib/studio/formats";
 import { renderSlide, slidePhotos } from "@/lib/studio/templates/carousel";
@@ -134,10 +134,14 @@ export function IdeaEngine() {
     if (activeId === id) setActiveId(next[0]?.id ?? null);
   }
 
-  function openInStudio(p: ContentPack) {
+  function openInStudio(entry: Saved) {
+    if (hasBlockingIssue(entry.qa ?? [])) {
+      setError("This pack has preflight errors. Regenerate it before opening the Carousel studio.");
+      return;
+    }
     if (!confirm("Open this in the Carousel studio? It replaces the carousel you're working on there.")) return;
     try {
-      localStorage.setItem(studioKey("carousel"), JSON.stringify(packToCarousel(p)));
+      localStorage.setItem(studioKey("carousel"), JSON.stringify(packToCarousel(entry.pack)));
     } catch {}
     router.push(brandPath("/carousel"));
   }
@@ -224,7 +228,7 @@ export function IdeaEngine() {
           </div>
         </div>
 
-        <div className="min-w-0">{active ? <PackView entry={active} onOpen={() => openInStudio(active.pack)} /> : <p className="text-[0.9rem] text-stone">Generate an idea to see it here.</p>}</div>
+        <div className="min-w-0">{active ? <PackView entry={active} onOpen={() => openInStudio(active)} /> : <p className="text-[0.9rem] text-stone">Generate an idea to see it here.</p>}</div>
       </div>
     </div>
   );
@@ -233,6 +237,7 @@ export function IdeaEngine() {
 function PackView({ entry, onOpen }: { entry: Saved; onOpen: () => void }) {
   const p = entry.pack;
   const [copied, setCopied] = useState("");
+  const blocked = hasBlockingIssue(entry.qa ?? []);
   const copy = async (label: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -257,13 +262,24 @@ ${p.linkedin.hashtags.map((h) => `#${h.replace(/^#/, "")}`).join(" ")}` : ""}` :
         </div>
         <div className="flex flex-wrap gap-2">
           {p.carousel && (
-            <button type="button" className="btn btn-gloss btn-sm" onClick={onOpen}>
+            <button
+              type="button"
+              className="btn btn-gloss btn-sm"
+              disabled={blocked}
+              title={blocked ? "Resolve this pack's preflight errors before opening it in the Carousel studio." : undefined}
+              onClick={onOpen}
+            >
               Open in Carousel studio
             </button>
           )}
           <button type="button" className="btn btn-outline btn-sm" onClick={() => copy("all", packToMarkdown(entry.idea, p))}>
             {copied === "all" ? "Copied" : "Copy all"}
           </button>
+          {blocked && p.carousel && (
+            <span className="w-full text-[0.75rem] text-alert">
+              Preflight errors block this pack from the Carousel studio. Regenerate the idea to resolve them.
+            </span>
+          )}
         </div>
       </div>
 

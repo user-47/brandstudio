@@ -41,9 +41,9 @@ npm run lint
 
 ## Trust and revisions
 
-- **Evidence.** Extraction checks sample lines against the source corpus and only keeps palette colours that came from the extracted candidates. `lib/brand/evidence.ts` builds a claim registry from offerings, proof points and compliance rules. Claims stay `proposed` until a person approves or rejects them; rejected claims are left out of the brand bible.
-- **Version history.** Every kit save writes `data/brands/<id>/versions/<revision>.json` before advancing the current revision. The kit editor's **Version history** loads an older revision into the editor; saving makes it current. `GET /api/brands/<id>/versions` lists revisions, and `?revision=N` returns one.
-- **Preflight.** `POST /api/brands/<id>/validate` checks a content pack against the studio's hard limits. Idea generation returns the same deterministic checks. Canvas exports require an approved kit and a render with no overflow or contrast warnings, including every slide in a carousel ZIP.
+- **Evidence.** Extraction checks sample lines against the source corpus and only keeps palette colours that came from the extracted candidates. `lib/brand/evidence.ts` builds a claim registry from identity, offerings, proof points and compliance rules. Claims stay `proposed` until a person approves or rejects them; once a kind is registered, only approved text of that kind reaches the brand bible. Editing a claim-backed field creates a new proposed claim, and legacy kits are backfilled on their first save.
+- **Version history.** Every kit save takes a per-brand lock, allocates the next revision, writes the snapshot and atomically replaces `data/brands/<id>/kit.json`. The kit editor's **Version history** loads an older revision into the editor; saving makes it current. `GET /api/brands/<id>/versions` lists revisions, and `?revision=N` returns one. Saves must include the revision they started from; a stale editor receives HTTP 409 instead of overwriting a newer save.
+- **Preflight.** `POST /api/brands/<id>/validate` checks a content pack against the studio's hard limits and rejects layouts that do not belong to the slide kind. Idea generation returns the same deterministic checks, and error-level packs cannot open in the Carousel studio. Canvas exports require an approved kit, reviewed claims and a clean render for every requested format, including every slide in a carousel ZIP.
 
 ## Security notes
 
