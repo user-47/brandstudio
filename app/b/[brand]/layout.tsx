@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { BrandProvider, type BrandSummary } from "@/components/studio/BrandContext";
 import { StudioShell } from "@/components/studio/StudioShell";
 import { getKit, listMedia, validId } from "@/lib/brand/store";
+import { syncClaimsWithKit } from "@/lib/brand/claims";
 import { themeFromKit } from "@/lib/brand/theme";
 import { fontHref } from "@/lib/google-fonts";
 import { MENU_COOKIE, menuState } from "@/lib/menu";
@@ -23,13 +24,14 @@ export default async function BrandLayout({ children, params }: { children: Reac
   const [media, jar] = await Promise.all([listMedia(id), cookies()]);
   const theme = themeFromKit(kit);
   const handle = kit.handles.find((h) => h.startsWith("@")) ?? (kit.handles[0] ? `@${kit.handles[0].split("/").filter(Boolean).pop()}` : `@${kit.id}`);
+  const reviewClaims = kit.claims.length ? kit.claims : syncClaimsWithKit(kit, []);
   const summary: BrandSummary = {
     id: kit.id,
     name: kit.name,
     handle,
     site: kit.sources.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") ?? "",
     status: kit.status,
-    claimsToReview: new Set(kit.claims.filter((c) => c.status === "proposed").map((c) => `${c.kind}|${c.text.trim()}`)).size,
+    claimsToReview: new Set(reviewClaims.filter((c) => c.status === "proposed").map((c) => `${c.kind}|${c.text.trim()}`)).size,
     theme,
   };
   const families = [...new Set([theme.fonts.display, theme.fonts.body])];

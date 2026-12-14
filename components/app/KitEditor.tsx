@@ -199,7 +199,7 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
         description={`${kit.claims.length} reusable claim${kit.claims.length === 1 ? "" : "s"} · ${evidenceReview} extraction-time check${evidenceReview === 1 ? "" : "s"} need review. Approve claims before using them as facts.`}
       >
         {kit.claims.length === 0 ? (
-          <p className="text-[0.85rem] text-stone">No claims yet. New brand extractions build a claim registry from offerings, proof points and compliance rules.</p>
+          <p className="text-[0.85rem] text-stone">No claims yet. Save this kit once to build a claim registry from its identity, offerings, proof points and compliance rules, then review them.</p>
         ) : (
           <ul className="space-y-3">
             {kit.claims.map((c) => (

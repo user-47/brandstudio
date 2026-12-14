@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BrandKitSchema, type BrandKit } from "./kit";
@@ -60,7 +60,7 @@ function makeKit(id: string, name: string): BrandKit {
 }
 
 describe("renderBible claims", () => {
-  it("only includes approved claims and leaves unregistered legacy fields alone", () => {
+  it("only includes approved claims and omits unregistered text", () => {
     const kit = makeKit("claims", "Claims Co");
     kit.identity.oneLiner = "Unregistered fact";
     kit.identity.proofPoints = ["Rejected fact", "Kept fact", "Proposed fact"];
@@ -74,7 +74,18 @@ describe("renderBible claims", () => {
     expect(md).not.toContain("Rejected fact");
     expect(md).not.toContain("Proposed fact");
     expect(md).toContain("Kept fact");
-    expect(md).toContain("Unregistered fact");
+    expect(md).not.toContain("Unregistered fact");
+  });
+
+  it("omits claim-backed fields until a registry exists", () => {
+    const kit = makeKit("legacy-render", "Legacy Render");
+    kit.identity.oneLiner = "Unreviewed fact";
+    kit.identity.whatTheyDo = "Unreviewed work";
+    kit.claims = [];
+    const md = renderBible(kit);
+    expect(md).not.toContain("Unreviewed fact");
+    expect(md).not.toContain("Unreviewed work");
+    expect(md).toContain("Audience");
   });
 
   it("omits edited claim-backed text until it is reviewed", () => {
@@ -104,6 +115,23 @@ describe("kit versioning", () => {
     expect((await store.getKit("acme"))?.name).toBe("Acme");
     expect((await store.listKitVersions("acme")).map((k) => k.revision)).toEqual([1]);
     expect((await store.getKitVersion("acme", 1))?.name).toBe("Acme");
+  });
+
+  it("backfills a claim registry on every save path", async () => {
+    const saved = await store.saveKit(makeKit("backfill", "Backfill"));
+    expect(saved.claims.length).toBeGreaterThan(0);
+    expect(saved.claims.every((c) => c.status === "proposed")).toBe(true);
+  });
+
+  it("recovers a stale save lock without removing a replacement", async () => {
+    const lock = path.join(root, "brands", "stale", ".save-lock");
+    await mkdir(lock, { recursive: true });
+    await writeFile(path.join(lock, "owner"), "crashed-process");
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lock, old, old);
+    const saved = await store.saveKit(makeKit("stale", "Stale"));
+    expect(saved.revision).toBe(1);
+    await expect(stat(lock)).rejects.toThrow();
   });
 
   it("increments revisions and keeps prior snapshots", async () => {

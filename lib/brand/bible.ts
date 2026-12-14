@@ -17,10 +17,10 @@ export function renderBible(k: BrandKit): string {
     claimStatus.set(key, previous ? preferredStatus(previous, c.status) : c.status);
   }
   const claimKinds = new Set(k.claims.map((c) => c.kind));
-  // Once a kind of claim is registered, only approved text of that kind reaches the prompt.
-  // Kits with no claims of that kind keep their original behaviour (legacy/hand-authored kits).
+  // Claim-backed text is usable only after a person approves it. Kits without a claim registry
+  // stay silent on those fields until a save backfills the registry and a reviewer approves it.
   const keep = (text: string, kind: BrandClaim["kind"]) => {
-    if (!claimKinds.has(kind)) return true;
+    if (!claimKinds.has(kind)) return false;
     return claimStatus.get(`${kind}|${text.trim()}`) === "approved";
   };
   const out: string[] = [];

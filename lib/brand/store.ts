@@ -1,7 +1,8 @@
 import "server-only";
-import { mkdir, open, readFile, readdir, rename, rm, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { BrandKitSchema, type BrandKit } from "./kit";
+import { syncClaimsWithKit } from "./claims";
 import type { InspirationItem } from "@/lib/studio/reference";
 import type { CustomLayout } from "@/lib/studio/custom";
 
@@ -72,18 +73,25 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Serializes kit saves across requests/processes so revision allocation cannot race. */
 async function withSaveLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
   await mkdir(dir(id), { recursive: true });
-  const lock = path.join(dir(id), ".save-lock");
+  const lockDir = path.join(dir(id), ".save-lock");
+  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const started = Date.now();
-  let handle: FileHandle;
   for (;;) {
     try {
-      handle = await open(lock, "wx");
+      // mkdir is atomic; the owner file lets a finishing process avoid removing someone else's lock.
+      await mkdir(lockDir);
+      await writeFile(path.join(lockDir, "owner"), token);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const info = await stat(lock).catch(() => null);
+      const info = await stat(lockDir).catch(() => null);
       if (info && Date.now() - info.mtimeMs > 30_000) {
-        await unlink(lock).catch(() => {});
+        // Rename is atomic too: only one waiter can quarantine a stale lock, and a finishing
+        // holder cannot unlink a replacement because its owner token will not match.
+        const stale = `${lockDir}.stale-${token}`;
+        await rename(lockDir, stale)
+          .then(() => rm(stale, { recursive: true, force: true }))
+          .catch(() => {});
         continue;
       }
       if (Date.now() - started > 15_000) throw new Error("Timed out waiting for another save to finish.");
@@ -93,8 +101,8 @@ async function withSaveLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    await handle.close().catch(() => {});
-    await unlink(lock).catch(() => {});
+    const owner = await readFile(path.join(lockDir, "owner"), "utf8").catch(() => null);
+    if (owner === token) await rm(lockDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -163,7 +171,10 @@ export async function saveKit(kit: BrandKit, expectedRevision?: number): Promise
       throw new RevisionConflictError();
     }
     const revision = previous ? previous.revision + 1 : 1;
-    const clean = BrandKitSchema.parse({ ...kit, revision, updatedAt: new Date().toISOString() });
+    // Every save path (kit editor, logo upload, onboarding) reconciles claims, so a legacy kit
+    // cannot keep bypassing review just because it has no registry yet.
+    const claims = syncClaimsWithKit(kit, kit.claims);
+    const clean = BrandKitSchema.parse({ ...kit, claims, revision, updatedAt: new Date().toISOString() });
     await mkdir(dir(clean.id), { recursive: true });
     // A kit written before versioning existed gets its current state preserved as revision 1
     // before the next save moves it forward.
