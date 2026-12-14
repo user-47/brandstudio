@@ -1,0 +1,55 @@
+# Brand Studio
+
+On-brand social content for any brand, built from its website (and, optionally, its GitHub repo). This is the multi-brand version of TNC Studio (thenovembercouple.com's `/admin`). The plan and the reasons behind it are in [PLAN.md](PLAN.md).
+
+## How it works
+
+1. **New brand.** Give it a website, a repo, or both, plus optional real captions and notes.
+2. **Ingest.**
+   - [lib/ingest/website.ts](lib/ingest/website.ts) reads robots.txt, the sitemap and links, then about 20 pages chosen to say the most about the brand. It collects text, CSS colour and font evidence, logo candidates, photos and social links.
+   - [lib/ingest/github.ts](lib/ingest/github.ts) reads brand docs, design tokens, CSS, `next/font` imports, page copy and logo files.
+3. **Extract.** [lib/extract/brand.ts](lib/extract/brand.ts) makes two parallel Claude Opus 5.5 calls, one for identity and voice and one for the look, producing a Brand Kit ([lib/brand/kit.ts](lib/brand/kit.ts)). Code then repairs what it can check: colour roles, whether fonts exist on Google Fonts, and the logo choice.
+4. **Review.** The kit editor (`/b/<brand>/kit`) shows notes to check, a palette with contrast ratios, fonts, the logo, and a live preview of real studio slides. Approve the kit when it's right.
+5. **Create.**
+   - The idea engine writes content packs from the kit, rendered as a brand bible ([lib/brand/bible.ts](lib/brand/bible.ts)).
+   - The canvas tools (carousels, thumbnails, question and giveaway cards) draw in the brand's theme ([lib/brand/theme.ts](lib/brand/theme.ts)). The theme nudges any colour that would fail WCAG AA and lists each change. Each brand also picks a **design style** (soft glass, editorial, minimal, bold poster, tech grid or playful) that sets how labels, cards, buttons, dividers, backgrounds and slide numbers are drawn ([lib/brand/styles.ts](lib/brand/styles.ts), [lib/studio/style.ts](lib/studio/style.ts)). Text slides and covers also have layout variants (big number, quote, stat, photo split, checklist, Plan A/B/C; type-only and framed covers), picked from live previews or dealt by the idea engine and the Shuffle button. Any carousel or thumbnail can use another design style. The **Inspiration** page turns designs you upload into new layouts for the brand (drawn from a layout spec, so anything from a photo collage to colour blocking), saved to the brand's layout pickers. `npm run gallery -- <brand>` renders every layout in every style.
+
+## Run it
+
+```bash
+npm install
+cp .env.example .env.local   # fill in STUDIO_PASSWORD, STUDIO_SESSION_SECRET, ANTHROPIC_API_KEY (or OPENROUTER_API_KEY)
+npm run dev                  # http://localhost:3000
+```
+
+```bash
+npm test          # vitest: theme contrast, colour parsing, CSS evidence, crawl and repo scoring, carousel, zip
+npm run typecheck
+npm run lint
+```
+
+## Where things are
+
+| | |
+|---|---|
+| `data/brands/<id>/` | Phase 1 storage: `kit.json`, `sources.json` (what ingestion found), `files/` (logos, media). Gitignored. Behind [lib/brand/store.ts](lib/brand/store.ts) |
+| [lib/ai.ts](lib/ai.ts) | Structured output from Claude (Anthropic or OpenRouter). Streaming, adaptive thinking, refusal fallback |
+| [lib/studio/](lib/studio/) | Canvas engine and templates, ported from TNC. Colours come from `applyTheme`, the look of each element from the brand's design style ([style.ts](lib/studio/style.ts)), drafts are scoped per brand ([scope.ts](lib/studio/scope.ts)) |
+| [.claude/skills/](.claude/skills/) | `creative-director` (art direction for the canvas templates) and `/design-reflect` (records design feedback) |
+| [components/studio/](components/studio/) | Studio UI (editors, workspace, idea engine) |
+| [components/app/](components/app/) | Onboarding, kit editor, media library |
+
+## Security notes
+
+- Every page and API route requires a session ([middleware.ts](middleware.ts)).
+- User-supplied URLs are fetched only from public hosts: private, loopback and link-local addresses are refused ([lib/ingest/http.ts](lib/ingest/http.ts)). Responses are size-capped and time out.
+- Scraped and uploaded SVGs are sanitised. Brand files are served with a sandboxing CSP and `nosniff`.
+- Repo configs are read as text and never executed. GitHub tokens given at onboarding are used once and not stored.
+
+## Known limits (Phase 1)
+
+- **JavaScript-only sites** come back thin, and the kit says so. Headless rendering and screenshot analysis are planned for Phase 2.
+- **Paid fonts** (Adobe, custom) are swapped for the closest Google font, with a note.
+- **Heading weight:** templates draw headings bold. A display font that only has a regular weight is synthesised bold.
+- **Storage is local disk**, so it can't run on Netlify as-is. Supabase storage comes in Phase 2.
+- **Ideas and drafts** live in the browser's localStorage, per brand.
