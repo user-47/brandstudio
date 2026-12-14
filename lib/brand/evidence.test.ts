@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SourceBundle } from "@/lib/ingest/types";
-import { buildEvidence, evidenceInputs, findSupport, isCandidateColor, markEvidenceStale, verifySampleLines } from "./evidence";
+import { applyEvidenceReview, buildEvidence, evidenceInputs, findSupport, isCandidateColor, markEvidenceStale, verifySampleLines } from "./evidence";
 import type { BrandKit, KitDraft } from "./kit";
 
 const bundle: SourceBundle = {
@@ -126,11 +126,41 @@ describe("evidence", () => {
     expect(findSupport("कि", b)).toHaveLength(1);
   });
 
+  it("does not match across connector punctuation or intra-number separators", () => {
+    const b: SourceBundle = {
+      ...bundle,
+      website: {
+        ...bundle.website!,
+        pages: [{ url: "https://acme.test/numbers", title: "Numbers", description: "", headings: [], text: "art_work 1,200 bikes" }],
+      },
+    };
+    expect(findSupport("art", b)).toEqual([]);
+    expect(findSupport("200", b)).toEqual([]);
+    expect(findSupport("1,200", b)).toHaveLength(1);
+  });
+
   it("removes sample lines that are not verbatim source quotes", () => {
     const result = verifySampleLines(draft.voice.sampleLines, bundle);
     expect(result.lines).toEqual(["We believe in practical, honest advice."]);
     expect(result.evidence.map((e) => e.status)).toEqual(["verified", "needs_review"]);
     expect(result.notes[0].field).toBe("voice.sampleLines");
+  });
+
+  it("indexes kept sample evidence against the filtered array", () => {
+    const b: SourceBundle = {
+      ...bundle,
+      website: {
+        ...bundle.website!,
+        pages: [{ url: "https://acme.test/lines", title: "Lines", description: "", headings: [], text: "First line\nSecond line" }],
+      },
+    };
+    const result = verifySampleLines(["First line", "not in source", "Second line"], b);
+    expect(result.lines).toEqual(["First line", "Second line"]);
+    expect(result.evidence.filter((e) => e.status === "verified").map((e) => e.field)).toEqual([
+      "voice.sampleLines[0]",
+      "voice.sampleLines[1]",
+    ]);
+    expect(result.evidence.find((e) => e.status === "needs_review")?.field).toBe("voice.sampleLines");
   });
 
   it("checks palette colours against the extracted candidates", () => {
@@ -177,5 +207,19 @@ describe("evidence freshness", () => {
     expect(next[0].status).toBe("needs_review");
     expect(next[0].note).toMatch(/kit changed after extraction/i);
     expect(markEvidenceStale(entries, false)).toBe(entries);
+  });
+
+  it("only lets the client change evidence review status", () => {
+    const current = [{
+      id: "e1",
+      field: "voice.sampleLines[0]",
+      status: "needs_review" as const,
+      note: "Original note",
+      sources: [{ kind: "website" as const, url: "https://acme.test" }],
+    }];
+    const next = applyEvidenceReview(current, [{ id: "e1", status: "verified", field: "forged", note: "forged", sources: [] }]);
+    expect(next[0]).toMatchObject({ status: "verified", field: "voice.sampleLines[0]", note: "Original note" });
+    expect(next[0].sources[0].url).toBe("https://acme.test");
+    expect(applyEvidenceReview(current, [{ id: "e1", status: "bogus" }])[0].status).toBe("needs_review");
   });
 });

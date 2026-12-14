@@ -63,7 +63,8 @@ export function renderBible(k: BrandKit): string {
   out.push("");
 
   out.push("## 5. Truth and compliance", "", "**Never invent**", "", list(k.rules.truth), "");
-  const compliance = k.rules.compliance.filter((c) => keep(c, "compliance"));
+  // Compliance rules are constraints, so they always apply; their claim rows still control review/export.
+  const compliance = k.rules.compliance;
   if (compliance.length) out.push("**Compliance**", "", list(compliance), "");
   if (k.rules.avoid.length) out.push("**Stay away from**", "", list(k.rules.avoid), "");
   if (k.brief.trim()) out.push("**From the brand team (follow these)**", "", k.brief.trim(), "");

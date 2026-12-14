@@ -88,6 +88,13 @@ describe("renderBible claims", () => {
     expect(md).toContain("Audience");
   });
 
+  it("always applies compliance rules as constraints", () => {
+    const kit = makeKit("compliance", "Compliance Co");
+    kit.rules.compliance = ["No guaranteed rankings"];
+    kit.claims = [];
+    expect(renderBible(kit)).toContain("No guaranteed rankings");
+  });
+
   it("omits edited claim-backed text until it is reviewed", () => {
     const kit = makeKit("edit", "Edit Co");
     kit.identity.oneLiner = "Edited fact";

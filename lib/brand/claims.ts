@@ -101,7 +101,7 @@ export function syncClaimsWithKit(kit: BrandClaimSource, claims: BrandClaim[]): 
       status: "proposed",
     });
   }
-  for (const claim of claims) {
+  for (const claim of existing.values()) {
     if (seen.has(claimKey(claim.kind, claim.text))) continue;
     next.push(claim.status === "rejected" ? claim : { ...claim, status: "rejected" });
   }

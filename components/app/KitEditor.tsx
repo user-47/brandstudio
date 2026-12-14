@@ -53,12 +53,16 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
     const r = await fetch(`/api/brands/${kit.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     setBusy(false);
-    if (!r.ok) return setError(j.error ?? "Couldn't save.");
+    if (!r.ok) {
+      setError(j.error ?? "Couldn't save.");
+      return false;
+    }
     setKit(j.kit);
     setSaved(j.kit);
     setHistory(null);
     setHistoryOpen(false);
     router.refresh();
+    return true;
   }
 
   async function toggleHistory() {
@@ -90,7 +94,10 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
   async function uploadLogo(kind: "logo" | "logo-dark", file: File | undefined) {
     if (!file) return;
     if (dirty && !confirm("Uploading saves the logo now. Save your other edits first? (OK saves them too.)")) return;
-    if (dirty) await save();
+    if (dirty) {
+      const saved = await save();
+      if (!saved) return;
+    }
     const form = new FormData();
     form.set("kind", kind);
     form.set("file", file);
@@ -242,6 +249,36 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
               </li>
             ))}
           </ul>
+        )}
+        {kit.evidence.length > 0 && (
+          <div className="mt-6">
+            <p className="text-[0.72rem] font-semibold uppercase tracking-wide text-stone">Extraction checks</p>
+            <ul className="mt-2 space-y-2">
+              {kit.evidence.map((e) => (
+                <li key={e.id} className="rounded-lg bg-white/60 p-3 text-[0.8rem] ring-1 ring-rule">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={e.status === "verified" ? "high" : "medium"}>{e.status === "verified" ? "verified" : "needs review"}</Badge>
+                      <span className="text-stone">{e.field}</span>
+                    </div>
+                    {e.status === "needs_review" && (
+                      <button
+                        type="button"
+                        className="text-[0.72rem] font-semibold text-sage hover:underline"
+                        onClick={() => set("evidence", kit.evidence.map((x) => x.id === e.id ? { ...x, status: "verified" as const } : x))}
+                      >
+                        Mark reviewed
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 text-ink/80">{e.note}</p>
+                  {e.sources.length > 0 && (
+                    <p className="mt-1 text-[0.72rem] text-stone">{e.sources.length} source{e.sources.length === 1 ? "" : "s"}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </Panel>
 

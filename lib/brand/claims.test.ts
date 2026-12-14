@@ -75,6 +75,22 @@ describe("syncClaimsWithKit", () => {
     expect(next.filter((c) => c.text === "Same proof")).toHaveLength(1);
   });
 
+  it("collapses duplicate retired claims on repeated saves", () => {
+    const emptyKit = {
+      identity: { oneLiner: "", whatTheyDo: "", offerings: [], proofPoints: [] },
+      rules: { compliance: [] },
+    } as unknown as BrandKit;
+    const dupes: BrandClaim[] = [
+      { id: "old1", kind: "proof", text: "Old proof", sources: [], supported: false, status: "rejected" },
+      { id: "old2", kind: "proof", text: "Old proof", sources: [], supported: false, status: "proposed" },
+    ];
+    const first = syncClaimsWithKit(emptyKit, dupes);
+    expect(first.filter((c) => c.text === "Old proof")).toHaveLength(1);
+    expect(first[0].status).toBe("rejected");
+    const second = syncClaimsWithKit(emptyKit, first);
+    expect(second.filter((c) => c.text === "Old proof")).toHaveLength(1);
+  });
+
   it("is idempotent once the new claim has been reviewed", () => {
     const first = syncClaimsWithKit(kit, existing);
     const reviewed = first.map((c) => (c.text === "New proof" ? { ...c, status: "approved" as const } : c));

@@ -24,10 +24,15 @@ const clean = (s: string) =>
     .trim()
     .toLowerCase();
 
-/** Whole-phrase match: a short claim like "art" must not match inside "started", "café" or "कि". */
+/** Whole-phrase match: a short claim like "art" must not match inside "started", "café", "कि" or "art_work". */
 function containsPhrase(haystack: string, needle: string): boolean {
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}])${escaped}(?=$|[^\\p{L}\\p{N}\\p{M}])`, "u").test(haystack);
+  const word = String.raw`[\p{L}\p{N}\p{M}\p{Pc}]`;
+  const startsNumber = /^\p{N}/u.test(needle);
+  const endsNumber = /\p{N}$/u.test(needle);
+  const left = `(?<!${word})${startsNumber ? String.raw`(?<![\p{N}][.,:/-])` : ""}`;
+  const right = `(?!${word})${endsNumber ? String.raw`(?![.,:/-][\p{N}])` : ""}`;
+  return new RegExp(`${left}${escaped}${right}`, "u").test(haystack);
 }
 
 /** Finds an exact, case/whitespace-insensitive copy of `text` in the source corpus. */
@@ -92,6 +97,22 @@ export function markEvidenceStale(evidence: BrandEvidence[], changed: boolean): 
   });
 }
 
+/** Applies the client-editable part of evidence review; field, note and sources stay server-derived. */
+export function applyEvidenceReview(current: BrandEvidence[], raw: unknown): BrandEvidence[] {
+  const updates = new Map<string, BrandEvidence["status"]>();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const { id, status } = item as { id?: unknown; status?: unknown };
+      if (typeof id === "string" && (status === "verified" || status === "needs_review")) updates.set(id, status);
+    }
+  }
+  return current.map((entry) => {
+    const status = updates.get(entry.id);
+    return status ? { ...entry, status } : entry;
+  });
+}
+
 /** True when a normalized hex was present in the extracted colour candidates. */
 export function isCandidateColor(hex: string, bundle: SourceBundle): boolean {
   const normalized = normalizeColor(hex);
@@ -107,18 +128,19 @@ export function verifySampleLines(lines: string[], bundle: SourceBundle) {
   lines.forEach((line, i) => {
     const sources = findSupport(line, bundle);
     if (sources.length) {
+      const index = kept.length;
       kept.push(line);
       evidence.push({
-        id: `sample-${i + 1}`,
-        field: `voice.sampleLines[${i}]`,
+        id: `sample-${index + 1}`,
+        field: `voice.sampleLines[${index}]`,
         status: "verified",
         note: "Verbatim line found in the source material.",
         sources,
       });
     } else {
       evidence.push({
-        id: `sample-${i + 1}`,
-        field: `voice.sampleLines[${i}]`,
+        id: `sample-dropped-${i + 1}`,
+        field: "voice.sampleLines",
         status: "needs_review",
         note: "The line was not found verbatim in the sources, so it was removed. Add a real caption or quote if it matters.",
         sources: [],
