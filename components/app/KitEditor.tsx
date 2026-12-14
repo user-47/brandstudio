@@ -99,6 +99,8 @@ export function KitEditor({ initial, logoCandidates, warnings, isNew }: { initia
     if (!r.ok) return setError(j.error ?? "Upload failed.");
     setKit(j.kit);
     setSaved(j.kit);
+    setHistory(null);
+    setHistoryOpen(false);
     router.refresh();
   }
 

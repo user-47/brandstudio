@@ -19,7 +19,11 @@ export async function PUT(req: Request, { params }: Ctx) {
   const { brand } = await params;
   const current = validId(brand) ? await getKit(brand) : null;
   if (!current) return Response.json({ error: "Not found" }, { status: 404 });
-  const raw = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = (await req.json().catch(() => null)) as unknown;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+  const raw = body as Record<string, unknown>;
   const expectedRevision = typeof raw.revision === "number" && Number.isInteger(raw.revision) ? raw.revision : null;
   if (expectedRevision === null) {
     return Response.json({ error: "A numeric revision is required so a stale editor cannot overwrite newer changes." }, { status: 400 });
