@@ -131,8 +131,8 @@ describe("kit versioning", () => {
   });
 
   it("ignores a stale lock file left by a crashed process", async () => {
-    await mkdir(path.join(root, "brands", "stale"), { recursive: true });
-    await writeFile(path.join(root, "brands", "stale", ".save-lock-flock"), "stale");
+    await mkdir(path.join(root, "brands", ".locks"), { recursive: true });
+    await writeFile(path.join(root, "brands", ".locks", "stale.lock"), "stale");
     const saved = await store.saveKit(makeKit("stale", "Stale"));
     expect(saved.revision).toBe(1);
   });
@@ -184,13 +184,65 @@ describe("kit versioning", () => {
 
   it("serializes concurrent saves without losing revisions", async () => {
     const base = makeKit("race", "Race 0");
-    await mkdir(path.join(root, "brands", "race"), { recursive: true });
-    await writeFile(path.join(root, "brands", "race", ".save-lock-flock"), "stale");
+    await mkdir(path.join(root, "brands", ".locks"), { recursive: true });
+    await writeFile(path.join(root, "brands", ".locks", "race.lock"), "stale");
     await Promise.all(Array.from({ length: 6 }, (_, i) => store.saveKit({ ...base, name: `Race ${i + 1}` })));
     expect((await store.getKit("race"))?.revision).toBe(6);
     const versions = await store.listKitVersions("race");
     expect(versions.map((k) => k.revision)).toEqual([6, 5, 4, 3, 2, 1]);
     expect(new Set(versions.map((k) => k.name))).toEqual(new Set(["Race 1", "Race 2", "Race 3", "Race 4", "Race 5", "Race 6"]));
+  });
+
+  it("serializes deletes with saves and leaves a valid kit or no kit", async () => {
+    await store.saveKit(makeKit("doomed", "Doomed"));
+    await Promise.all([
+      store.saveKit({ ...makeKit("doomed", "Doomed 2") }),
+      store.saveKit({ ...makeKit("doomed", "Doomed 3") }),
+      store.deleteBrand("doomed"),
+    ]);
+    const kit = await store.getKit("doomed");
+    if (kit) {
+      expect(kit.revision).toBeGreaterThanOrEqual(1);
+      expect((await store.listKitVersions("doomed")).length).toBeGreaterThan(0);
+    }
+    await store.deleteBrand("doomed");
+    expect(await store.getKit("doomed")).toBeNull();
+  });
+
+  it("does not recreate a deleted brand from file writes", async () => {
+    await store.saveKit(makeKit("gone", "Gone"));
+    await store.deleteBrand("gone");
+    await expect(store.saveFile("gone", "logo/x.svg", "<svg/>")).rejects.toBeInstanceOf(store.BrandMissingError);
+    expect(await store.brandExists("gone")).toBe(false);
+    expect(await store.getKit("gone")).toBeNull();
+  });
+
+  it("allows file writes after ensuring a brand folder", async () => {
+    await store.ensureBrandDir("fresh");
+    await expect(store.saveFile("fresh", "sources/logo.svg", "<svg/>")).resolves.toContain(
+      "/api/brands/fresh/files/sources/logo.svg",
+    );
+    expect(await store.getKit("fresh")).toBeNull();
+    await store.deleteBrand("fresh");
+  });
+
+  it("can refuse to recreate a deleted brand during a multi-step save", async () => {
+    await store.ensureBrandDir("onboard");
+    await store.deleteBrand("onboard");
+    await expect(
+      store.saveKit(makeKit("onboard", "Onboard"), undefined, { requireExistingDir: true }),
+    ).rejects.toBeInstanceOf(store.BrandMissingError);
+    expect(await store.brandExists("onboard")).toBe(false);
+  });
+
+  it("serializes file writes with deletes", async () => {
+    await store.saveKit(makeKit("filerace", "File Race"));
+    await Promise.allSettled([
+      store.saveFile("filerace", "media/a.txt", "a"),
+      store.deleteBrand("filerace"),
+    ]);
+    expect(await store.brandExists("filerace")).toBe(false);
+    expect(await store.getKit("filerace")).toBeNull();
   });
 
   it("rejects a stale expected revision", async () => {

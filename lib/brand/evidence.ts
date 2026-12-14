@@ -17,6 +17,9 @@ type Corpus = {
 
 const clean = (s: string) =>
   s
+    // Strip invisible format characters (ZWSP, soft hyphen, ZWJ/ZWNJ, bidi marks, word joiner)
+    // before normalizing: otherwise "a\u200b\u0301" cannot compose to "á".
+    .replace(/\p{Cf}/gu, "")
     .normalize("NFKC")
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
@@ -24,15 +27,88 @@ const clean = (s: string) =>
     .trim()
     .toLowerCase();
 
-/** Whole-phrase match: a short claim like "art" must not match inside "started", "café", "कि" or "art_work". */
+const decimalDigit = /^\p{Nd}$/u;
+const punctuation = /^\p{P}$/u;
+const whitespace = /^\s$/u;
+const wordChar = /^[\p{L}\p{N}\p{M}\p{Pc}]$/u;
+
+/** Separators that group digits into thousands (space, apostrophe, Arabic thousands separator). */
+function isGroupingSeparator(ch: string): boolean {
+  return ch === "'" || ch === "٬" || whitespace.test(ch);
+}
+
+function countDigits(text: string, start: number, step: -1 | 1): number {
+  let count = 0;
+  for (let i = start; i >= 0 && i < text.length && decimalDigit.test(text[i]); i += step) count++;
+  return count;
+}
+
+/**
+ * A numeric match is only a group inside a longer formatted number when a separator sits between
+ * digits. Whitespace/apostrophe grouping needs a 1–3 digit left group and a 3-digit right group,
+ * so a year followed by a count ("2018 200 bikes") is still a valid match.
+ */
+function insideLongerNumber(text: string, start: number, matched: string, startsNumber: boolean, endsNumber: boolean): boolean {
+  const end = start + matched.length;
+  const before = text[start - 1];
+  const before2 = text[start - 2];
+  if (startsNumber && before && before2 && decimalDigit.test(before2)) {
+    if (punctuation.test(before) && !isGroupingSeparator(before)) return true;
+    if (isGroupingSeparator(before)) {
+      const left = countDigits(text, start - 2, -1);
+      const right = countDigits(text, start, 1);
+      const beforeLeft = text[start - 2 - (left - 1) - 1];
+      const afterRight = text[start + right];
+      if (
+        left >= 1 &&
+        left <= 3 &&
+        right === 3 &&
+        !(beforeLeft && wordChar.test(beforeLeft)) &&
+        !(afterRight && wordChar.test(afterRight))
+      ) {
+        return true;
+      }
+    }
+  }
+  const after = text[end];
+  const after2 = text[end + 1];
+  if (endsNumber && after && after2 && decimalDigit.test(after2)) {
+    if (punctuation.test(after) && !isGroupingSeparator(after)) return true;
+    if (isGroupingSeparator(after)) {
+      const left = countDigits(text, end - 1, -1);
+      const right = countDigits(text, end + 1, 1);
+      const beforeLeft = text[end - left - 1];
+      const afterRight = text[end + 1 + right];
+      if (
+        left >= 1 &&
+        left <= 3 &&
+        right === 3 &&
+        !(beforeLeft && wordChar.test(beforeLeft)) &&
+        !(afterRight && wordChar.test(afterRight))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whole-phrase match: a short claim like "art" must not match inside "started", "café", "कि",
+ * "art_work" or "art\u200bwork". Numeric claims also may not begin/end inside a longer number:
+ * "200" and "200 bikes" do not match "1 200 bikes", "1'200 bikes" or "1٬200 bikes".
+ */
 function containsPhrase(haystack: string, needle: string): boolean {
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const word = String.raw`[\p{L}\p{N}\p{M}\p{Pc}]`;
   const startsNumber = /^\p{N}/u.test(needle);
   const endsNumber = /\p{N}$/u.test(needle);
-  const left = `(?<!${word})${startsNumber ? String.raw`(?<![\p{N}][.,:/-])` : ""}`;
-  const right = `(?!${word})${endsNumber ? String.raw`(?![.,:/-][\p{N}])` : ""}`;
-  return new RegExp(`${left}${escaped}${right}`, "u").test(haystack);
+  const re = new RegExp(`(?<!${word})${escaped}(?!${word})`, "gu");
+  for (let match = re.exec(haystack); match; match = re.exec(haystack)) {
+    if (insideLongerNumber(haystack, match.index, match[0], startsNumber, endsNumber)) continue;
+    return true;
+  }
+  return false;
 }
 
 /** Finds an exact, case/whitespace-insensitive copy of `text` in the source corpus. */

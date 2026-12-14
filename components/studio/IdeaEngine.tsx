@@ -6,7 +6,7 @@ import { Section, TextArea } from "@/components/studio/controls";
 import { packToMarkdown } from "@/lib/engine/markdown";
 import { FORMAT_OPTIONS, packName, type ContentPack, type FormatId } from "@/lib/engine/schema";
 import { packToCarousel } from "@/lib/engine/to-carousel";
-import { hasBlockingIssue, validatePack, type QaIssue } from "@/lib/engine/validate";
+import { hasBlockingIssue, validatePack, withFreshQa, type QaIssue } from "@/lib/engine/validate";
 import { loadAssets } from "@/lib/studio/draw";
 import { FORMATS } from "@/lib/studio/formats";
 import { renderSlide, slidePhotos } from "@/lib/studio/templates/carousel";
@@ -31,13 +31,26 @@ const MAX_SAVED = 30;
 function loadSaved(): Saved[] {
   try {
     const raw = localStorage.getItem(STORE());
-    if (raw) {
-      const parsed = JSON.parse(raw) as Saved[];
-      // Older saves predate the QA field; revalidate instead of treating missing QA as clean.
-      return parsed.map((entry) => ({ ...entry, qa: validatePack(entry.pack) }));
-    }
-  } catch {}
-  return [];
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    // Older saves predate QA. Revalidate each entry so one bad record cannot hide the history.
+    const entries = parsed.filter((entry): entry is Saved => {
+      if (!entry || typeof entry !== "object") return false;
+      const e = entry as Partial<Saved>;
+      return (
+        typeof e.id === "string" &&
+        typeof e.idea === "string" &&
+        typeof e.createdAt === "string" &&
+        Boolean(e.pack) &&
+        typeof e.pack === "object" &&
+        !Array.isArray(e.pack)
+      );
+    });
+    return withFreshQa(entries);
+  } catch {
+    return [];
+  }
 }
 
 export function IdeaEngine() {

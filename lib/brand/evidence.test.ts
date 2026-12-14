@@ -139,6 +139,52 @@ describe("evidence", () => {
     expect(findSupport("1,200", b)).toHaveLength(1);
   });
 
+  const withText = (text: string): SourceBundle => ({
+    ...bundle,
+    website: {
+      ...bundle.website!,
+      pages: [{ url: "https://acme.test/probe", title: "Probe", description: "", headings: [], text }],
+    },
+  });
+
+  it("ignores invisible format characters when matching words", () => {
+    for (const char of [0x200b, 0x00ad, 0x200d, 0x200c, 0x200e, 0x200f, 0x2060].map((cp) => String.fromCharCode(cp))) {
+      const b = withText(`art${char}work`);
+      expect(findSupport("art", b)).toEqual([]);
+      expect(findSupport("artwork", b)).toHaveLength(1);
+    }
+  });
+
+  it("normalizes after stripping invisible format characters", () => {
+    const b = withText(`a${String.fromCharCode(0x200b, 0x0301)}`);
+    expect(findSupport("á", b)).toHaveLength(1);
+    expect(findSupport(`a${String.fromCharCode(0x0301)}`, b)).toHaveLength(1);
+  });
+
+  it("does not match short numeric claims inside locale-formatted numbers", () => {
+    const separators = [" ", "'", ".", ",", ":", "/", "-", ...[0x00a0, 0x202f, 0x066c, 0x066b].map((cp) => String.fromCharCode(cp))];
+    for (const separator of separators) {
+      const b = withText(`1${separator}200 bikes`);
+      expect(findSupport("200", b)).toEqual([]);
+      expect(findSupport("200 bikes", b)).toEqual([]);
+      expect(findSupport(`1${separator}200 bikes`, b)).toHaveLength(1);
+    }
+  });
+
+  it("does not treat a four-digit year plus a count as one number", () => {
+    expect(findSupport("200", withText("2018 200 bikes"))).toHaveLength(1);
+    expect(findSupport("200 bikes", withText("2018 200 bikes"))).toHaveLength(1);
+    expect(findSupport("200", withText("123 200 bikes"))).toEqual([]);
+    expect(findSupport("200", withText("1234 200 bikes"))).toHaveLength(1);
+  });
+
+  it("does not treat digits inside alphanumeric tokens as thousands groups", () => {
+    expect(findSupport("200", withText("a1 200"))).toHaveLength(1);
+    expect(findSupport("200abc", withText("1 200abc"))).toHaveLength(1);
+    expect(findSupport("200", withText("200 000abc"))).toHaveLength(1);
+    expect(findSupport("200", withText("200 000.5"))).toEqual([]);
+  });
+
   it("removes sample lines that are not verbatim source quotes", () => {
     const result = verifySampleLines(draft.voice.sampleLines, bundle);
     expect(result.lines).toEqual(["We believe in practical, honest advice."]);

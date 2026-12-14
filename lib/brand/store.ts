@@ -25,6 +25,15 @@ function dir(id: string) {
   return path.join(ROOT, id);
 }
 
+// Locks live outside brand folders so deleting a brand cannot unlink the lock a waiter is using.
+function lockRoot() {
+  return path.join(ROOT, ".locks");
+}
+
+function lockFile(id: string) {
+  return path.join(lockRoot(), `${id}.lock`);
+}
+
 /** Resolves a path inside a brand's files folder, refusing anything that escapes it. */
 function filePath(id: string, rel: string) {
   const base = path.join(dir(id), "files");
@@ -105,10 +114,11 @@ function acquireSaveLock(lockFile: string): Promise<() => void> {
   });
 }
 
-/** Serializes kit saves across requests/processes so revision allocation cannot race. */
+/** Serializes kit saves and deletes across requests/processes so revision writes cannot race. */
 async function withSaveLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
-  await mkdir(dir(id), { recursive: true });
-  const release = await acquireSaveLock(path.join(dir(id), ".save-lock-flock"));
+  if (!validId(id)) throw new Error("Invalid brand id");
+  await mkdir(lockRoot(), { recursive: true });
+  const release = await acquireSaveLock(lockFile(id));
   try {
     return await fn();
   } finally {
@@ -132,6 +142,22 @@ export class RevisionConflictError extends Error {
     super("This kit changed since you opened it. Reload the latest revision before saving.");
     this.name = "RevisionConflictError";
   }
+}
+
+export class BrandMissingError extends Error {
+  constructor() {
+    super("This brand no longer exists.");
+    this.name = "BrandMissingError";
+  }
+}
+
+/** File writes must not recreate a brand folder after a delete. */
+async function assertBrandDir(id: string) {
+  const exists = await stat(dir(id)).then(
+    () => true,
+    () => false,
+  );
+  if (!exists) throw new BrandMissingError();
 }
 
 /** Every saved revision, newest first. The current kit is always the highest revision. */
@@ -175,8 +201,13 @@ export async function getKitVersion(id: string, revision: number): Promise<Brand
   }
 }
 
-export async function saveKit(kit: BrandKit, expectedRevision?: number): Promise<BrandKit> {
+export async function saveKit(
+  kit: BrandKit,
+  expectedRevision?: number,
+  options?: { requireExistingDir?: boolean },
+): Promise<BrandKit> {
   return withSaveLock(kit.id, async () => {
+    if (options?.requireExistingDir) await assertBrandDir(kit.id);
     const previous = await getKit(kit.id).catch(() => null);
     if (expectedRevision !== undefined && previous?.revision !== expectedRevision) {
       throw new RevisionConflictError();
@@ -207,9 +238,18 @@ export async function saveKit(kit: BrandKit, expectedRevision?: number): Promise
   });
 }
 
+/** Creates the folder for a multi-step ingest before it starts writing files. */
+export async function ensureBrandDir(id: string) {
+  await withSaveLock(id, async () => {
+    await mkdir(dir(id), { recursive: true });
+  });
+}
+
 export async function saveSources(id: string, sources: unknown) {
-  await mkdir(dir(id), { recursive: true });
-  await writeFile(path.join(dir(id), "sources.json"), JSON.stringify(sources, null, 2));
+  await withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    await writeFile(path.join(dir(id), "sources.json"), JSON.stringify(sources, null, 2));
+  });
 }
 
 export async function getSources<T>(id: string): Promise<T | null> {
@@ -218,7 +258,9 @@ export async function getSources<T>(id: string): Promise<T | null> {
 }
 
 export async function deleteBrand(id: string) {
-  await rm(dir(id), { recursive: true, force: true });
+  await withSaveLock(id, async () => {
+    await rm(dir(id), { recursive: true, force: true });
+  });
 }
 
 /** Strips scripts, event handlers and external references from an SVG before it's stored. */
@@ -231,11 +273,14 @@ export function sanitizeSvg(svg: string) {
 }
 
 export async function saveFile(id: string, rel: string, data: Buffer | string): Promise<string> {
-  const full = filePath(id, rel);
-  await mkdir(path.dirname(full), { recursive: true });
-  const body = rel.toLowerCase().endsWith(".svg") ? sanitizeSvg(data.toString()) : data;
-  await writeFile(full, body);
-  return fileUrl(id, rel);
+  return withSaveLock(id, async () => {
+    await assertBrandDir(id);
+    const full = filePath(id, rel);
+    await mkdir(path.dirname(full), { recursive: true });
+    const body = rel.toLowerCase().endsWith(".svg") ? sanitizeSvg(data.toString()) : data;
+    await writeFile(full, body);
+    return fileUrl(id, rel);
+  });
 }
 
 export async function readBrandFile(id: string, rel: string): Promise<Buffer | null> {

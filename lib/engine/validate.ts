@@ -1,4 +1,4 @@
-import type { ContentPack } from "./schema";
+import { ContentPackSchema, type ContentPack } from "./schema";
 
 export type QaLevel = "error" | "warning";
 
@@ -148,6 +148,27 @@ export function validatePack(pack: ContentPack): QaIssue[] {
     }
   }
   return issues;
+}
+
+/**
+ * Revalidates saved packs one entry at a time. A malformed entry is skipped instead of hiding
+ * the rest of the history, and missing or stale cached QA is never treated as clean.
+ */
+export function withFreshQa<T extends { pack: ContentPack; qa?: QaIssue[] }>(entries: T[]): T[] {
+  const out: T[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const pack = (entry as { pack?: unknown }).pack;
+    if (!pack || typeof pack !== "object" || Array.isArray(pack)) continue;
+    try {
+      const parsed = ContentPackSchema.safeParse(pack);
+      if (!parsed.success) continue;
+      out.push({ ...entry, qa: validatePack(parsed.data) });
+    } catch {
+      // Keep the remaining saved history usable.
+    }
+  }
+  return out;
 }
 
 export const hasBlockingIssue = (issues: QaIssue[]) => issues.some((i) => i.level === "error");

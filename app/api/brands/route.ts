@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AiError, provider } from "@/lib/ai";
 import { slugify } from "@/lib/brand/kit";
-import { deleteBrand, freeId, listBrands, saveKit, saveSources } from "@/lib/brand/store";
+import { deleteBrand, ensureBrandDir, freeId, listBrands, saveKit, saveSources } from "@/lib/brand/store";
 import { draftToKit, extractKit } from "@/lib/extract/brand";
 import { ingest } from "@/lib/ingest";
 import { parseRepoUrl } from "@/lib/ingest/github";
@@ -50,6 +50,7 @@ export async function POST(req: Request) {
       const send = (o: object) => controller.enqueue(enc.encode(JSON.stringify(o) + "\n"));
       let last = 0;
       try {
+        await ensureBrandDir(id);
         const bundle = await ingest(id, input, (label) => send({ type: "step", label }));
         for (const w of bundle.warnings) send({ type: "warning", label: w });
         await saveSources(id, bundle);
@@ -63,7 +64,7 @@ export async function POST(req: Request) {
             }
           },
         });
-        await saveKit(draftToKit(id, draft, input, bundle));
+        await saveKit(draftToKit(id, draft, input, bundle), undefined, { requireExistingDir: true });
         send({ type: "done", id });
       } catch (err) {
         if (!(err instanceof AiError)) console.error("[brands]", err);

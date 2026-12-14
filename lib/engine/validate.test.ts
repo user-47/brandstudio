@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContentPack } from "./schema";
-import { hasBlockingIssue, validatePack } from "./validate";
+import { hasBlockingIssue, validatePack, withFreshQa, type QaIssue } from "./validate";
 
 const slide = (kind: "cover" | "text" | "question" | "end", extra: Record<string, unknown> = {}) => ({
   kind,
@@ -83,5 +83,19 @@ describe("validatePack", () => {
     const issues = validatePack(p);
     expect(issues.some((i) => /number in the eyebrow/.test(i.message))).toBe(true);
     expect(issues.some((i) => i.path === "hashtags")).toBe(true);
+  });
+
+  it("revalidates saved packs per entry so one malformed entry cannot hide the rest", () => {
+    const entries: { id: string; pack: ContentPack; qa?: QaIssue[] }[] = [
+      { id: "good", pack: valid() },
+      { id: "bad", pack: null as unknown as ContentPack },
+      { id: "array", pack: [] as unknown as ContentPack },
+      { id: "empty", pack: {} as ContentPack },
+      { id: "bad-carousel", pack: { ...valid(), carousel: { slides: [{ kind: "cover" }] } } as unknown as ContentPack },
+      { id: "also-good", pack: valid() },
+    ];
+    const result = withFreshQa(entries);
+    expect(result.map((e) => e.id)).toEqual(["good", "also-good"]);
+    expect(result.every((e) => Array.isArray(e.qa))).toBe(true);
   });
 });
