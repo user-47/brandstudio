@@ -202,7 +202,7 @@ export async function listKitVersions(id: string): Promise<BrandKit[]> {
       }
     }),
   );
-  const saved = kits.filter((k): k is BrandKit => Boolean(k));
+  const saved = kits.filter((k): k is BrandKit => k !== null && k.id === id);
   if (current && !saved.some((k) => k.revision === current.revision)) return [current, ...saved];
   return saved;
 }
@@ -216,7 +216,7 @@ export async function getKitVersion(id: string, revision: number): Promise<Brand
   if (!raw) return null;
   try {
     const kit = BrandKitSchema.parse(JSON.parse(raw));
-    return kit.revision === revision ? kit : null;
+    return kit.id === id && kit.revision === revision ? kit : null;
   } catch {
     return null;
   }

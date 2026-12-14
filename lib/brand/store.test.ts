@@ -152,6 +152,18 @@ describe("kit versioning", () => {
     expect((await store.getKitVersion("future", 1))?.name).toBe("One");
   });
 
+  it("ignores snapshots that belong to another brand", async () => {
+    const first = await store.saveKit(makeKit("mismatch", "One"));
+    await store.saveKit({ ...first, name: "Two" }, first.revision);
+    await writeFile(
+      path.join(root, "brands", "mismatch", "versions", "1.json"),
+      JSON.stringify({ ...first, id: "other" }),
+    );
+    expect((await store.listKitVersions("mismatch")).map((k) => k.revision)).toEqual([2]);
+    expect(await store.getKitVersion("mismatch", 1)).toBeNull();
+    expect((await store.getKitVersion("mismatch", 2))?.name).toBe("Two");
+  });
+
   it("increments revisions and keeps prior snapshots", async () => {
     await store.saveKit(makeKit("north", "North"));
     const second = await store.saveKit({ ...makeKit("north", "North 2"), status: "approved" });

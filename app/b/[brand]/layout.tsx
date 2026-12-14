@@ -24,7 +24,7 @@ export default async function BrandLayout({ children, params }: { children: Reac
   const [media, jar] = await Promise.all([listMedia(id), cookies()]);
   const theme = themeFromKit(kit);
   const handle = kit.handles.find((h) => h.startsWith("@")) ?? (kit.handles[0] ? `@${kit.handles[0].split("/").filter(Boolean).pop()}` : `@${kit.id}`);
-  const reviewClaims = kit.claims.length ? kit.claims : syncClaimsWithKit(kit, []);
+  const reviewClaims = syncClaimsWithKit(kit, kit.claims);
   const summary: BrandSummary = {
     id: kit.id,
     name: kit.name,
