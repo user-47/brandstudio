@@ -1,0 +1,1 @@
+source: https://github.com/nexu-io/openmotion skills/openmotion @ e71c2b6, Apache-2.0
