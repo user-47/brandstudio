@@ -35,7 +35,7 @@ npm run lint
 | `data/brands/<id>/` | Phase 1 storage: `kit.json`, `sources.json` (what ingestion found), `files/` (logos, media). Gitignored. Behind [lib/brand/store.ts](lib/brand/store.ts) |
 | [lib/ai.ts](lib/ai.ts) | Structured output from Claude (Anthropic or OpenRouter). Streaming, adaptive thinking, refusal fallback |
 | [lib/studio/](lib/studio/) | Canvas engine and templates, ported from TNC. Colours come from `applyTheme`, the look of each element from the brand's design style ([style.ts](lib/studio/style.ts)), drafts are scoped per brand ([scope.ts](lib/studio/scope.ts)) |
-| [.claude/skills/](.claude/skills/) | `creative-director` (art direction for the canvas templates) , `/design-reflect` (records design feedback) and `openmotion` (reel and video creation through OpenMotion; needs its MCP server connected) |
+| [.claude/skills/](.claude/skills/) | `creative-director` (art direction for the canvas templates), `/design-reflect` (records design feedback) and `openmotion` (reel and video creation through OpenMotion; needs its MCP server connected) |
 | [components/studio/](components/studio/) | Studio UI (editors, workspace, idea engine) |
 | [components/app/](components/app/) | Onboarding, kit editor, media library |
 
